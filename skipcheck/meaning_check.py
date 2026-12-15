@@ -16,9 +16,10 @@ from pathlib import Path
 
 # --- settings -----------------------------------------------------------------
 
-# Which Gemini model to ask.  "gemini-3.5-flash-lite" is the free-tier
-# Flash-Lite model at the time of writing; change this line to switch.
-GEMINI_MODEL = "gemini-3.5-flash-lite"
+# Which Gemini model to ask.  "gemini-3.5-flash" is the regular free-tier
+# Flash model; "gemini-3.5-flash-lite" is its lighter sibling.  Change this
+# line to switch.
+GEMINI_MODEL = "gemini-3.5-flash"
 
 VERDICTS = {"SAME MEANING", "MEANING CHANGED", "NEEDS A PERSON TO DECIDE"}
 QUANTITIES = {"all", "any", "none", "unclear"}
@@ -41,7 +42,7 @@ INSTRUCTION = (
 JSON_SHAPE = """Answer as JSON only, in exactly this shape:
 {
   "readings": {
-    "<language>": {
+    "<language name, exactly as written above>": {
       "who": "...",
       "what": "...",
       "quantity": "all" | "any" | "none" | "unclear",
@@ -99,6 +100,7 @@ def cache_key(model: str, question, options) -> str:
         {
             "model": model,
             "instruction": INSTRUCTION,
+            "shape": JSON_SHAPE,
             "question": question.name,
             "labels": question.labels,
             "options": options,
@@ -119,6 +121,25 @@ def _strip_code_fences(text: str) -> str:
         text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
         text = re.sub(r"\s*```$", "", text)
     return text.strip()
+
+
+def _language_code(language: str):
+    """The short code inside a label column name: "English (en)" -> "en"."""
+    match = re.search(r"\(([^()]+)\)\s*$", language)
+    return match.group(1).strip().lower() if match else None
+
+
+def _reading_for(readings: dict, language: str):
+    """Find one language's reading, accepting its short code (e.g. "en")."""
+    if language in readings:
+        return readings[language]
+    by_lower = {str(key).strip().lower(): value for key, value in readings.items()}
+    if language.lower() in by_lower:
+        return by_lower[language.lower()]
+    code = _language_code(language)
+    if code and code in by_lower:
+        return by_lower[code]
+    return None
 
 
 def parse_answer(text: str, languages):
@@ -146,7 +167,7 @@ def parse_answer(text: str, languages):
     if not isinstance(readings, dict):
         return None
     for language in languages:
-        reading = readings.get(language)
+        reading = _reading_for(readings, language)
         if not isinstance(reading, dict):
             return None
         if reading.get("quantity") not in QUANTITIES:
@@ -274,10 +295,17 @@ class MeaningChecker:
                 from_cache,
                 "the model's reply was not a complete valid answer",
             )
+        # Key the readings by the form's own language names, whatever the
+        # model called them.
+        readings = {}
+        for language in question.labels:
+            reading = _reading_for(parsed["readings"], language)
+            if reading is not None:
+                readings[language] = reading
         return Answer(
             question.name,
             parsed["verdict"],
-            parsed["readings"],
+            readings,
             parsed.get("example_household", ""),
             raw,
             from_cache,

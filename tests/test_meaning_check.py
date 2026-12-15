@@ -75,6 +75,17 @@ def test_saved_example_answers_parse(name, verdict):
         assert language in parsed["readings"]
 
 
+def test_short_language_codes_are_accepted():
+    reply = json.loads(example("all_children_online"))
+    reply["readings"] = {
+        "en": reply["readings"]["English (en)"],
+        "fr": reply["readings"]["French (fr)"],
+    }
+    parsed = parse_answer(json.dumps(reply), LANGUAGES)
+    assert parsed is not None
+    assert parsed["verdict"] == "MEANING CHANGED"
+
+
 def test_reading_fields_are_present():
     parsed = parse_answer(example("missed_meal"), LANGUAGES)
     reading = parsed["readings"]["English (en)"]

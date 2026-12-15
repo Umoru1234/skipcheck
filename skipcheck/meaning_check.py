@@ -201,6 +201,10 @@ def load_api_key(env_path) -> str:
     return key
 
 
+class GeminiUnavailable(RuntimeError):
+    """Gemini could not answer; the message explains why in plain words."""
+
+
 class GeminiClient:
     """A thin wrapper around one model on the google-genai library."""
 
@@ -211,11 +215,26 @@ class GeminiClient:
         self._model = model
 
     def ask(self, prompt: str) -> str:
-        response = self._client.models.generate_content(
-            model=self._model,
-            contents=prompt,
-            config={"response_mime_type": "application/json"},
-        )
+        from google.genai.errors import APIError
+
+        try:
+            response = self._client.models.generate_content(
+                model=self._model,
+                contents=prompt,
+                config={"response_mime_type": "application/json"},
+            )
+        except APIError as error:
+            code = getattr(error, "code", None)
+            if code == 503:
+                raise GeminiUnavailable(
+                    "Gemini's servers are busy right now (error 503). "
+                    "Nothing was saved, so running the same command again in a "
+                    "few minutes costs nothing."
+                ) from error
+            raise GeminiUnavailable(
+                f"Gemini refused the request (error {code}). Check that the key "
+                "in .env is correct and that GEMINI_MODEL names a model you can use."
+            ) from error
         return response.text
 
 

@@ -1,0 +1,34 @@
+{
+  "readings": {
+    "English (en)": {
+      "who": "the household",
+      "what": "receiving cash support from a programme or charity",
+      "quantity": "unclear",
+      "polarity": "positive",
+      "time_frame": "the last 30 days",
+      "deciding_words": {
+        "who": "your household",
+        "what": "receive any cash support",
+        "quantity": "any",
+        "polarity": "did your household receive",
+        "time_frame": "In the last 30 days"
+      }
+    },
+    "French (fr)": {
+      "who": "the household",
+      "what": "receiving cash support from a programme or charity",
+      "quantity": "unclear",
+      "polarity": "positive",
+      "time_frame": "récemment, no fixed length",
+      "deciding_words": {
+        "who": "votre ménage",
+        "what": "reçu une aide en espèces",
+        "quantity": "une aide",
+        "polarity": "a-t-il reçu",
+        "time_frame": "récemment"
+      }
+    }
+  },
+  "verdict": "NEEDS A PERSON TO DECIDE",
+  "example_household": ""
+}

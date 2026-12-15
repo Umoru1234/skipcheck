@@ -30,6 +30,7 @@ class Question:
     labels: dict[str, str]  # language -> label text
     relevant: str
     position: int  # row order in the survey sheet
+    choice_list: str  # answer list name for select_one questions, else ""
 
 
 @dataclass
@@ -49,6 +50,7 @@ class Form:
     yes_no_questions: list[Question]
     dependencies: list[Dependency]
     unreadable_rules: list[tuple[str, str]]  # (question name, rule text)
+    choice_lists: dict[str, dict[str, dict[str, str]]]  # list name -> code -> language -> label
 
 
 def _text(value) -> str:
@@ -115,12 +117,16 @@ def read_form(path) -> Form:
         if column.startswith(LABEL_PREFIX)
     ]
 
-    choice_codes: dict[str, set[str]] = {}
+    choice_lists: dict[str, dict[str, dict[str, str]]] = {}
     for record in choice_rows:
         list_name = _text(record.get("list_name"))
         code = _text(record.get("name"))
         if list_name and code:
-            choice_codes.setdefault(list_name, set()).add(code)
+            labels = {
+                language: _text(record.get(f"{LABEL_PREFIX}{language}"))
+                for language in languages
+            }
+            choice_lists.setdefault(list_name, {})[code] = labels
 
     questions = []
     for position, record in enumerate(survey_rows):
@@ -133,14 +139,22 @@ def read_form(path) -> Form:
             for language in languages
         }
         questions.append(
-            Question(name, qtype, labels, _text(record.get("relevant")), position)
+            Question(
+                name,
+                qtype,
+                labels,
+                _text(record.get("relevant")),
+                position,
+                _choice_list(qtype) or "",
+            )
         )
 
-    yes_no_questions = []
-    for question in questions:
-        list_name = _choice_list(question.qtype)
-        if list_name and {"yes", "no"} <= choice_codes.get(list_name, set()):
-            yes_no_questions.append(question)
+    yes_no_questions = [
+        question
+        for question in questions
+        if question.choice_list
+        and {"yes", "no"} <= set(choice_lists.get(question.choice_list, {}))
+    ]
 
     by_name = {question.name: question for question in questions}
     dependencies: list[Dependency] = []
@@ -158,4 +172,4 @@ def read_form(path) -> Form:
                     Dependency(name, question.name, f"${{{name}}} = '{code}'")
                 )
 
-    return Form(languages, yes_no_questions, dependencies, unreadable_rules)
+    return Form(languages, yes_no_questions, dependencies, unreadable_rules, choice_lists)

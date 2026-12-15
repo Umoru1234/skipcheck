@@ -1,0 +1,269 @@
+"""Ask Gemini whether the translations of a yes/no question keep the same meaning.
+
+Every question is sent the same fixed instruction, together with its labels
+and answer options in every language on the form.  Answers are cached on
+disk, so re-running the check on the same form makes no new calls.
+
+The API key is read from a .env file next to the project root and is never
+printed or logged.
+"""
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+# --- settings -----------------------------------------------------------------
+
+# Which Gemini model to ask.  "gemini-3.5-flash-lite" is the free-tier
+# Flash-Lite model at the time of writing; change this line to switch.
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+
+VERDICTS = {"SAME MEANING", "MEANING CHANGED", "NEEDS A PERSON TO DECIDE"}
+QUANTITIES = {"all", "any", "none", "unclear"}
+POLARITIES = {"positive", "negative"}
+
+# The fixed instruction, sent word for word with every question.
+INSTRUCTION = (
+    "For each language: who is asked about, what is asked about them, "
+    "quantity (all / any / none / unclear), polarity (positive / negative), "
+    "time frame, and the exact words that decide each. Then one verdict: "
+    "SAME MEANING, MEANING CHANGED or NEEDS A PERSON TO DECIDE. "
+    "If MEANING CHANGED, give one example household that would answer Yes in "
+    "one language and No in the other. Do not guess: if a wording is ambiguous "
+    "in any language, say NEEDS A PERSON TO DECIDE. Read every question as "
+    "part of a household survey, so unless a label names another group, "
+    '"anyone" means anyone in the household.'
+)
+
+# How the answer must be shaped so it can be read without guessing.
+JSON_SHAPE = """Answer as JSON only, in exactly this shape:
+{
+  "readings": {
+    "<language>": {
+      "who": "...",
+      "what": "...",
+      "quantity": "all" | "any" | "none" | "unclear",
+      "polarity": "positive" | "negative",
+      "time_frame": "...",
+      "deciding_words": {"who": "...", "what": "...", "quantity": "...", "polarity": "...", "time_frame": "..."}
+    }
+  },
+  "verdict": "SAME MEANING" | "MEANING CHANGED" | "NEEDS A PERSON TO DECIDE",
+  "example_household": "one example household, or an empty string"
+}"""
+
+
+# --- the answer, once read ----------------------------------------------------
+
+
+@dataclass
+class Answer:
+    """What SkipCheck concluded about one question."""
+
+    question: str
+    verdict: str
+    readings: dict  # language -> reading (only present when the reply parsed)
+    example_household: str
+    raw: str  # the model's reply, kept for the record
+    from_cache: bool = False
+    note: str = ""  # why readings are empty, when they are
+
+
+# --- prompt -------------------------------------------------------------------
+
+
+def build_prompt(question, options) -> str:
+    """The fixed instruction plus one question's labels and answer options.
+
+    "options" maps each answer code to {language: label}.
+    """
+    lines = [INSTRUCTION, "", JSON_SHAPE, "", f"Question name: {question.name}"]
+    for language, label in question.labels.items():
+        lines.append(f"{language} label: {label}")
+    if options:
+        lines.append("Answer options:")
+        for language in question.labels:
+            pairs = ", ".join(
+                f"{code} = {labels.get(language, '')}"
+                for code, labels in options.items()
+            )
+            lines.append(f"  {language}: {pairs}")
+    return "\n".join(lines)
+
+
+def cache_key(model: str, question, options) -> str:
+    """A fingerprint of everything that decides the answer to a question."""
+    payload = json.dumps(
+        {
+            "model": model,
+            "instruction": INSTRUCTION,
+            "question": question.name,
+            "labels": question.labels,
+            "options": options,
+        },
+        sort_keys=True,
+        ensure_ascii=False,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+# --- reading the reply --------------------------------------------------------
+
+
+def _strip_code_fences(text: str) -> str:
+    """Remove ```json fences if the model added them despite being told not to."""
+    text = text.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+    return text.strip()
+
+
+def parse_answer(text: str, languages):
+    """Return the reply as a dict, or None if it is not a complete valid answer.
+
+    A reply only counts when it is JSON, names every language on the form,
+    uses only the allowed quantities, polarities and verdicts, and gives an
+    example household whenever the verdict is MEANING CHANGED.  Anything
+    short of that returns None, and the caller reports NEEDS A PERSON TO
+    DECIDE rather than filling in gaps itself.
+    """
+    try:
+        data = json.loads(_strip_code_fences(text))
+    except (json.JSONDecodeError, TypeError, AttributeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    if data.get("verdict") not in VERDICTS:
+        return None
+    if not isinstance(data.get("example_household", ""), str):
+        return None
+    if data["verdict"] == "MEANING CHANGED" and not data["example_household"].strip():
+        return None
+    readings = data.get("readings")
+    if not isinstance(readings, dict):
+        return None
+    for language in languages:
+        reading = readings.get(language)
+        if not isinstance(reading, dict):
+            return None
+        if reading.get("quantity") not in QUANTITIES:
+            return None
+        if reading.get("polarity") not in POLARITIES:
+            return None
+        for field in ("who", "what", "time_frame"):
+            if not isinstance(reading.get(field), str):
+                return None
+        words = reading.get("deciding_words")
+        if not isinstance(words, dict):
+            return None
+        if not all(isinstance(value, str) for value in words.values()):
+            return None
+    return data
+
+
+# --- cache --------------------------------------------------------------------
+
+
+def load_cache(path) -> dict:
+    path = Path(path)
+    if not path.exists():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def save_cache(path, cache) -> None:
+    Path(path).write_text(
+        json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
+# --- the Gemini client --------------------------------------------------------
+
+
+def load_api_key(env_path) -> str:
+    """Read GEMINI_API_KEY from a .env file.  The key is never printed."""
+    key = ""
+    path = Path(env_path)
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line.startswith("GEMINI_API_KEY="):
+                key = line.split("=", 1)[1].strip().strip('"').strip("'")
+                break
+    if not key:
+        raise RuntimeError(
+            "No GEMINI_API_KEY found. Open the .env file in the project folder "
+            "in Notepad and paste your key after GEMINI_API_KEY="
+        )
+    return key
+
+
+class GeminiClient:
+    """A thin wrapper around one model on the google-genai library."""
+
+    def __init__(self, model: str, api_key: str):
+        from google import genai  # imported here so tests never need it
+
+        self._client = genai.Client(api_key=api_key)
+        self._model = model
+
+    def ask(self, prompt: str) -> str:
+        response = self._client.models.generate_content(
+            model=self._model,
+            contents=prompt,
+            config={"response_mime_type": "application/json"},
+        )
+        return response.text
+
+
+# --- the checker --------------------------------------------------------------
+
+
+class MeaningChecker:
+    """Checks questions, remembering every answer in a cache file."""
+
+    def __init__(self, cache_path, model=GEMINI_MODEL, make_client=None):
+        self.cache_path = Path(cache_path)
+        self.model = model
+        self.cache = load_cache(self.cache_path)
+        # Tests pass their own client factory; production uses Gemini.
+        self._make_client = make_client or self._default_client
+
+    def check(self, question, options) -> Answer:
+        key = cache_key(self.model, question, options)
+        if key in self.cache:
+            return self._answer_from(question, self.cache[key], from_cache=True)
+        client = self._make_client(self.model)
+        raw = client.ask(build_prompt(question, options))
+        # Save at once: free-tier calls are limited and shouldn't be lost.
+        self.cache[key] = raw
+        save_cache(self.cache_path, self.cache)
+        return self._answer_from(question, raw, from_cache=False)
+
+    def _answer_from(self, question, raw, from_cache) -> Answer:
+        parsed = parse_answer(raw, question.labels.keys())
+        if parsed is None:
+            return Answer(
+                question.name,
+                "NEEDS A PERSON TO DECIDE",
+                {},
+                "",
+                raw,
+                from_cache,
+                "the model's reply was not a complete valid answer",
+            )
+        return Answer(
+            question.name,
+            parsed["verdict"],
+            parsed["readings"],
+            parsed.get("example_household", ""),
+            raw,
+            from_cache,
+        )
+
+    def _default_client(self, model):
+        env_path = Path(__file__).resolve().parents[1] / ".env"
+        return GeminiClient(model, load_api_key(env_path))

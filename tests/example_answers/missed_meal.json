@@ -1,0 +1,34 @@
+{
+  "readings": {
+    "English (en)": {
+      "who": "anyone in the household",
+      "what": "going without a meal",
+      "quantity": "any",
+      "polarity": "positive",
+      "time_frame": "last week",
+      "deciding_words": {
+        "who": "anyone in your household",
+        "what": "miss a meal",
+        "quantity": "anyone",
+        "polarity": "Did anyone miss a meal",
+        "time_frame": "last week"
+      }
+    },
+    "French (fr)": {
+      "who": "anyone in the household",
+      "what": "going without a meal",
+      "quantity": "any",
+      "polarity": "positive",
+      "time_frame": "la semaine dernière",
+      "deciding_words": {
+        "who": "un membre du ménage",
+        "what": "s'est-il privé d'un repas",
+        "quantity": "un membre",
+        "polarity": "s'est-il privé",
+        "time_frame": "la semaine dernière"
+      }
+    }
+  },
+  "verdict": "SAME MEANING",
+  "example_household": ""
+}

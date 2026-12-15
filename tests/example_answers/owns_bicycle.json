@@ -1,0 +1,34 @@
+{
+  "readings": {
+    "English (en)": {
+      "who": "the household",
+      "what": "owning a bicycle",
+      "quantity": "unclear",
+      "polarity": "positive",
+      "time_frame": "not stated",
+      "deciding_words": {
+        "who": "your household",
+        "what": "own a bicycle",
+        "quantity": "",
+        "polarity": "Does your household own",
+        "time_frame": ""
+      }
+    },
+    "French (fr)": {
+      "who": "the household",
+      "what": "owning a motorbike",
+      "quantity": "unclear",
+      "polarity": "positive",
+      "time_frame": "not stated",
+      "deciding_words": {
+        "who": "votre ménage",
+        "what": "possède une moto",
+        "quantity": "",
+        "polarity": "possède-t-il une moto",
+        "time_frame": ""
+      }
+    }
+  },
+  "verdict": "MEANING CHANGED",
+  "example_household": "The household owns a bicycle but no motorbike. In English they answer Yes; in French, asked about une moto, they answer Non."
+}

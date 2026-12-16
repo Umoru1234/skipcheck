@@ -19,4 +19,6 @@
 - Result on the sample form: 3 problems (all_children_online, head_working, has_electricity label flip), matching the answer key.
 - Page additions: tick box per controlling question with a "Select all" box (check runs only on ticked ones; button greys out when none ticked); "Show all questions" toggle above the review (default off, pending questions stay open); results count only checked questions and name how many were skipped.
 - Wrong count caught in my own new test: expected 8 findings on the tiny test form, really 6 (two questions are SAME MEANING); fixed before the run.
+- Tested the page on a second, unseen form (English and Spanish, small farm survey): results matched the hidden answer key exactly — 2 meaning flips, 1 Yes/No label problem, 1 meaning changed with nobody skipped, 1 needs a person. The form is not in the project.
+- First meaning check on a new form took about 2 minutes for 8 questions.
 - Tests: 72 pass, no Gemini calls.

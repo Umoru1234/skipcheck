@@ -11,6 +11,8 @@ printed or logged.
 import hashlib
 import json
 import re
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -235,28 +237,34 @@ class GeminiClient:
         self._client = genai.Client(api_key=api_key)
         self._model = model
 
-    def ask(self, prompt: str) -> str:
+    def ask(self, prompt: str, retries: int = 3, wait_seconds: float = 30.0) -> str:
         from google.genai.errors import APIError
 
-        try:
-            response = self._client.models.generate_content(
-                model=self._model,
-                contents=prompt,
-                config={"response_mime_type": "application/json"},
-            )
-        except APIError as error:
-            code = getattr(error, "code", None)
-            if code == 503:
+        for attempt in range(1, retries + 1):
+            try:
+                response = self._client.models.generate_content(
+                    model=self._model,
+                    contents=prompt,
+                    config={"response_mime_type": "application/json"},
+                )
+                return response.text
+            except APIError as error:
+                code = getattr(error, "code", None)
+                if code == 429 and attempt < retries:
+                    # Too many requests at once: wait and try again.
+                    time.sleep(wait_seconds)
+                    continue
+                if code == 503:
+                    raise GeminiUnavailable(
+                        "Gemini's servers are busy right now (error 503). "
+                        "Nothing was saved, so running the same command again in a "
+                        "few minutes costs nothing."
+                    ) from error
                 raise GeminiUnavailable(
-                    "Gemini's servers are busy right now (error 503). "
-                    "Nothing was saved, so running the same command again in a "
-                    "few minutes costs nothing."
+                    f"Gemini refused the request (error {code}). Check that the key "
+                    "in .env is correct and that GEMINI_MODEL names a model you can use."
                 ) from error
-            raise GeminiUnavailable(
-                f"Gemini refused the request (error {code}). Check that the key "
-                "in .env is correct and that GEMINI_MODEL names a model you can use."
-            ) from error
-        return response.text
+        raise GeminiUnavailable("Gemini did not answer after several tries.")
 
 
 # --- the checker --------------------------------------------------------------
@@ -271,16 +279,59 @@ class MeaningChecker:
         self.cache = load_cache(self.cache_path)
         # Tests pass their own client factory; production uses Gemini.
         self._make_client = make_client or self._default_client
+        # check_many saves answers from several threads at once.
+        self._lock = threading.Lock()
 
     def check(self, question, options) -> Answer:
         key = cache_key(self.model, question, options)
         if key in self.cache:
             return self._answer_from(question, self.cache[key], from_cache=True)
+        return self._check_one(question, options, key)
+
+    def check_many(self, pairs, on_result=None, max_workers: int = 3) -> dict:
+        """Check several questions, at most max_workers at a time.
+
+        "pairs" is a list of (question, options).  Cached answers are used
+        at once and never re-asked; new answers are saved as they arrive.
+        "on_result(question, answer)" is called in the calling thread each
+        time an answer is ready, so a screen can show progress.
+        """
+        results = {}
+        todo = []
+        for question, options in pairs:
+            key = cache_key(self.model, question, options)
+            if key in self.cache:
+                answer = self._answer_from(question, self.cache[key], from_cache=True)
+                results[question.name] = answer
+                if on_result is not None:
+                    on_result(question, answer)
+            else:
+                todo.append((question, options, key))
+        if not todo:
+            return results
+
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+
+        with ThreadPoolExecutor(max_workers=min(max_workers, len(todo))) as pool:
+            futures = {
+                pool.submit(self._check_one, question, options, key): question
+                for question, options, key in todo
+            }
+            for future in as_completed(futures):
+                question = futures[future]
+                answer = future.result()
+                results[question.name] = answer
+                if on_result is not None:
+                    on_result(question, answer)
+        return results
+
+    def _check_one(self, question, options, key) -> Answer:
         client = self._make_client(self.model)
         raw = client.ask(build_prompt(question, options))
         # Save at once: free-tier calls are limited and shouldn't be lost.
-        self.cache[key] = raw
-        save_cache(self.cache_path, self.cache)
+        with self._lock:
+            self.cache[key] = raw
+            save_cache(self.cache_path, self.cache)
         return self._answer_from(question, raw, from_cache=False)
 
     def _answer_from(self, question, raw, from_cache) -> Answer:

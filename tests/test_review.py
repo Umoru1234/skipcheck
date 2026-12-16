@@ -9,8 +9,10 @@ from openpyxl import Workbook
 import review_questions
 from skipcheck.form_reader import read_form
 from skipcheck.meaning_check import GEMINI_MODEL, cache_key
+from skipcheck.form_reader import Question
 from skipcheck.review import (
     ReviewFile,
+    agree_with_pending,
     fingerprint,
     review_path,
     review_path_for_upload,
@@ -269,3 +271,52 @@ def test_page_and_terminal_share_one_review_file(tmp_path):
     terminal_review = ReviewFile(review_path(form))
     assert terminal_review.get("missed_meal").verdict == "SAME MEANING"
     assert terminal_review.get("missed_meal").note == "checked"
+
+
+# --- agreeing with everything pending ------------------------------------------
+
+def _question_named(name, labels=LABELS):
+    return Question(name, "select_one yes_no", dict(labels), "", 0, "yes_no")
+
+
+def test_agree_with_pending_agrees_only_where_needed(tmp_path):
+    review = ReviewFile(tmp_path / "form.review.json")
+    review.decide(
+        "owns_radio",
+        "SAME MEANING",
+        "keep me",
+        agreed=True,
+        fingerprint_value=fingerprint(LABELS, OPTIONS, "SAME MEANING"),
+    )
+    items = [
+        # already decided for this exact content: must not be touched
+        (_question_named("owns_radio"), OPTIONS, "SAME MEANING"),
+        # no decision yet: agree with the AI
+        (_question_named("missed_meal"), OPTIONS, "MEANING CHANGED"),
+    ]
+
+    assert agree_with_pending(review, items) == 1
+    assert review.get("owns_radio").note == "keep me"
+    assert review.get("missed_meal").verdict == "MEANING CHANGED"
+    assert review.get("missed_meal").agreed is True
+
+
+def test_agree_with_pending_saves_for_next_time(tmp_path):
+    path = tmp_path / "form.review.json"
+    review = ReviewFile(path)
+    agree_with_pending(
+        review, [(_question_named("missed_meal"), OPTIONS, "NEEDS A PERSON TO DECIDE")]
+    )
+    again = ReviewFile(path)
+    assert again.get("missed_meal").verdict == "NEEDS A PERSON TO DECIDE"
+    assert again.get("missed_meal").agreed is True
+
+
+def test_agree_with_pending_counts_changed_questions_as_pending(tmp_path):
+    # the old decision was made for different content, so it is pending again
+    review = ReviewFile(tmp_path / "form.review.json")
+    review.decide("missed_meal", "SAME MEANING", agreed=True, fingerprint_value="old")
+    assert agree_with_pending(
+        review, [(_question_named("missed_meal"), OPTIONS, "MEANING CHANGED")]
+    ) == 1
+    assert review.get("missed_meal").verdict == "MEANING CHANGED"

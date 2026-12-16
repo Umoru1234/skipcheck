@@ -4,13 +4,16 @@ These tests only use saved example answers; they never call Gemini.
 """
 
 import json
+import time
 from pathlib import Path
 
 import pytest
 
 from skipcheck.form_reader import Question
 from skipcheck.meaning_check import (
+    GEMINI_MODEL,
     INSTRUCTION,
+    GeminiClient,
     MeaningChecker,
     build_prompt,
     cache_key,
@@ -186,3 +189,86 @@ def test_unreadable_reply_becomes_needs_a_person(tmp_path):
     assert answer.verdict == "NEEDS A PERSON TO DECIDE"
     assert answer.readings == {}
     assert answer.note
+
+
+# --- checking several questions at once ----------------------------------------
+
+def _labels_for(number):
+    return {
+        "English (en)": f"Question number {number}?",
+        "French (fr)": f"Question numéro {number} ?",
+    }
+
+
+def test_check_many_checks_each_question_once_and_reuses_cache(tmp_path):
+    shared = {"reply": example("missed_meal")}
+    cache_file = tmp_path / "cache.json"
+    questions = [
+        make_question(f"q{i}", labels=_labels_for(i)) for i in range(4)
+    ]
+    pairs = [(question, {}) for question in questions]
+
+    seen = []
+    results = MeaningChecker(
+        cache_file, make_client=fake_client_factory(shared)
+    ).check_many(pairs, on_result=lambda q, a: seen.append(q.name))
+    assert set(results) == {question.name for question in questions}
+    assert sorted(seen) == sorted(question.name for question in questions)
+    assert shared["client"].calls == 4
+
+    again = MeaningChecker(cache_file, make_client=fake_client_factory(shared)).check_many(pairs)
+    assert all(answer.from_cache for answer in again.values())
+    assert shared["client"].calls == 4  # no new calls
+
+
+def test_check_many_never_exceeds_three_at_once(tmp_path):
+    tracker = {"active": 0, "peak": 0}
+
+    class SlowClient:
+        def __init__(self, reply):
+            self.reply = reply
+            self.calls = 0
+
+        def ask(self, prompt):
+            self.calls += 1
+            tracker["active"] += 1
+            tracker["peak"] = max(tracker["peak"], tracker["active"])
+            time.sleep(0.05)
+            tracker["active"] -= 1
+            return self.reply
+
+    client = SlowClient(example("missed_meal"))
+    questions = [
+        make_question(f"q{i}", labels=_labels_for(100 + i)) for i in range(5)
+    ]
+    results = MeaningChecker(
+        tmp_path / "cache.json", make_client=lambda model: client
+    ).check_many([(question, {}) for question in questions], max_workers=3)
+    assert len(results) == 5
+    assert tracker["peak"] <= 3
+
+
+# --- rate limits wait and retry ------------------------------------------------
+
+def test_rate_limit_waits_and_retries_instead_of_failing(monkeypatch):
+    from google import genai
+    from google.genai.errors import ClientError
+
+    calls = {"n": 0}
+
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise ClientError(
+                    429, {"error": {"message": "Resource exhausted"}}, None
+                )
+            return type("Reply", (), {"text": "fine"})()
+
+    class FakeGenai:
+        models = FakeModels()
+
+    monkeypatch.setattr(genai, "Client", lambda **kwargs: FakeGenai())
+    client = GeminiClient(GEMINI_MODEL, "not-a-real-key")
+    assert client.ask("hello", wait_seconds=0) == "fine"
+    assert calls["n"] == 2

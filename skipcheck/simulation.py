@@ -88,6 +88,15 @@ def problem_total_text(total: int) -> str:
     return "1 problem found" if total == 1 else f"{total} problems found"
 
 
+def unreviewed_text(count: int) -> str:
+    """The line shown while questions are still waiting for a decision."""
+    if count == 0:
+        return ""
+    if count == 1:
+        return "1 question still needs your review and is not counted yet."
+    return f"{count} questions still need your review and are not counted yet."
+
+
 def answer_for_state(state, reading):
     """The answer ('yes'/'no') a reading gives in a state of facts, or None.
 

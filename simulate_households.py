@@ -29,7 +29,11 @@ def routing_sentences(form, question, household) -> list[str]:
         if dependency.question == question.name and dependency.dependent not in dependents:
             dependents.append(dependency.dependent)
 
-    description = household.description.rstrip(".")
+    if household.example:
+        # Prefer the AI's own example household, in its first sentence.
+        description = household.example.split(". ")[0].rstrip(".")
+    else:
+        description = household.description.rstrip(".")
     sentences = []
     for dependent in dependents:
         asked_in = [lang for lang in form.languages if dependent in household.asked[lang]]

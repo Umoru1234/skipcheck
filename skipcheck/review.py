@@ -141,3 +141,21 @@ class ReviewFile:
         """A question needs review when it is new or what it shows has changed."""
         decision = self.decisions.get(question_name)
         return decision is None or decision.fingerprint != fingerprint_value
+
+
+def agree_with_pending(review: ReviewFile, items) -> int:
+    """Agree with the AI on every question that still needs a decision.
+
+    "items" is a list of (question, options, ai_verdict).  A decision
+    already made for the same content is never touched.  Returns how many
+    questions were agreed with, and saves only when something changed.
+    """
+    agreed = 0
+    for question, options, verdict in items:
+        mark = fingerprint(question.labels, options, verdict)
+        if review.is_pending(question.name, mark):
+            review.decide(question.name, verdict, agreed=True, fingerprint_value=mark)
+            agreed += 1
+    if agreed:
+        review.save()
+    return agreed

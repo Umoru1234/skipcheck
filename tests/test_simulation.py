@@ -3,7 +3,6 @@
 import pytest
 from openpyxl import Workbook
 
-from simulate_households import report_lines
 from skipcheck.form_reader import read_form
 from skipcheck.meaning_check import Answer
 from skipcheck.review import ReviewFile
@@ -14,7 +13,9 @@ from skipcheck.simulation import (
     problem_total_text,
     results_breakdown,
     simulate,
+    unreviewed_text,
 )
+from simulate_households import report_lines, routing_sentences
 
 EN, FR = "English (en)", "French (fr)"
 
@@ -295,6 +296,35 @@ def test_without_only_everything_is_simulated(tmp_path):
     findings = simulate(form, review, answers)
     # every yes/no question except the two confirmed SAME MEANING
     assert len(findings) == 6
+
+
+# --- wording helpers ------------------------------------------------------------
+
+def test_unreviewed_text_counts_and_plural():
+    assert unreviewed_text(0) == ""
+    assert unreviewed_text(1) == "1 question still needs your review and is not counted yet."
+    assert unreviewed_text(4) == "4 questions still need your review and are not counted yet."
+
+
+def test_flip_sentence_uses_the_ais_own_example(tmp_path):
+    form, review, answers = setup(tmp_path)
+    finding = findings_by_name(form, review, answers)["q_any"]
+    question = {q.name: q for q in form.yes_no_questions}["q_any"]
+    # q_any's saved example is "Two children, only one online."
+    assert routing_sentences(form, question, finding.households[0]) == [
+        "Two children, only one online is asked f_any in English (en) "
+        "but skips it in French (fr)."
+    ]
+
+
+def test_flip_sentence_falls_back_when_there_is_no_example(tmp_path):
+    form, review, answers = setup(tmp_path)
+    finding = findings_by_name(form, review, answers)["q_pol"]
+    question = {q.name: q for q in form.yes_no_questions}["q_pol"]
+    assert routing_sentences(form, question, finding.households[0]) == [
+        'A household where the honest answer to "Is the head working?" is Yes '
+        "is asked f_pol in French (fr) but skips it in English (en)."
+    ]
 
 
 # --- plain words ---------------------------------------------------------------

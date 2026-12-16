@@ -15,13 +15,14 @@ import streamlit as st
 from skipcheck.form_reader import read_form
 from skipcheck.label_check import check_labels, controlling_questions
 from skipcheck.meaning_check import MeaningChecker
-from skipcheck.review import ReviewFile, fingerprint, review_path_for_upload
+from skipcheck.review import ReviewFile, agree_with_pending, fingerprint, review_path_for_upload
 from skipcheck.simulation import (
     problem_total,
     problem_total_text,
     results_breakdown,
     simulate,
     simulate_label_flips,
+    unreviewed_text,
 )
 from simulate_households import label_routing_sentences, routing_sentences
 
@@ -136,17 +137,25 @@ if st.button(
         for question in form.yes_no_questions
         if question.name not in controlling_names or question.name in ticked
     ]
+    pairs = [
+        (question, form.choice_lists.get(question.choice_list, {}))
+        for question in to_check
+    ]
     checker = MeaningChecker(CACHE)
     answers = st.session_state.answers
     progress = st.progress(0.0, text="Starting…")
+    finished = [0]
+
+    def show_progress(question, answer):
+        finished[0] += 1
+        progress.progress(
+            finished[0] / len(pairs),
+            text=f"Checked {question.name} ({finished[0]} of {len(pairs)})…",
+        )
+
     try:
-        for index, question in enumerate(to_check, start=1):
-            progress.progress(
-                (index - 1) / len(to_check),
-                text=f"Checking {question.name} ({index} of {len(to_check)})…",
-            )
-            options = form.choice_lists.get(question.choice_list, {})
-            answers[question.name] = checker.check(question, options)
+        # Up to three questions are asked at once; rate limits wait and retry.
+        answers.update(checker.check_many(pairs, on_result=show_progress))
         progress.progress(1.0, text="Meaning check finished.")
     except RuntimeError as error:
         progress.empty()
@@ -164,6 +173,15 @@ st.caption(
     "the form's review file, shared with the terminal screen, so a later "
     "visit only asks about new or changed questions."
 )
+if st.button("Agree with all"):
+    items = [
+        (question, form.choice_lists.get(question.choice_list, {}), answer.verdict)
+        for question in form.yes_no_questions
+        if (answer := answers.get(question.name)) is not None
+    ]
+    agree_with_pending(review, items)
+    st.rerun()
+
 show_all = st.toggle("Show all questions", value=False, key="show_all")
 
 review = st.session_state.review
@@ -232,9 +250,9 @@ checked = {
     for question in form.yes_no_questions
     if question.name not in controlling_names or question.name in ticked
 }
+findings = simulate(form, review, answers, only=checked)
 breakdown = results_breakdown(
-    simulate(form, review, answers, only=checked),
-    simulate_label_flips(form, only=checked),
+    findings, simulate_label_flips(form, only=checked)
 )
 _, label_notes = check_labels(form)
 questions = {question.name: question for question in form.yes_no_questions}
@@ -245,6 +263,9 @@ st.caption(
     "and Yes/No answer label problems. Changes with nobody skipped, and "
     "questions that need a person, are listed separately below."
 )
+unreviewed = [finding for finding in findings if finding.kind == "unreviewed"]
+if unreviewed:
+    st.caption(unreviewed_text(len(unreviewed)))
 if skipped:
     word = "question" if len(skipped) == 1 else "questions"
     st.caption(f"Skipped {len(skipped)} {word} (not ticked): {', '.join(skipped)}.")

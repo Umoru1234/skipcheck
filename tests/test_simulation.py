@@ -7,7 +7,14 @@ from simulate_households import report_lines
 from skipcheck.form_reader import read_form
 from skipcheck.meaning_check import Answer
 from skipcheck.review import ReviewFile
-from skipcheck.simulation import answer_for_state, results_breakdown, simulate
+from skipcheck.simulation import (
+    Finding,
+    answer_for_state,
+    problem_total,
+    problem_total_text,
+    results_breakdown,
+    simulate,
+)
 
 EN, FR = "English (en)", "French (fr)"
 
@@ -241,6 +248,28 @@ def test_results_breakdown_groups_and_orders_the_problems(tmp_path):
     assert [f.question for f in breakdown["nobody_skipped"]] == ["q_radio"]
     assert [f.question for f in breakdown["needs_person"]] == ["q_cash"]
     assert {f.question for f in breakdown["other"]} == {"q_odd"}
+
+
+def test_problem_total_counts_only_wrong_follow_ups(tmp_path):
+    form, review, answers = setup(tmp_path)
+    breakdown = results_breakdown(simulate(form, review, answers), [])
+    # q_radio (nobody skipped), q_cash (needs a person) and q_odd (unclear)
+    # are listed but not counted.
+    assert breakdown["nobody_skipped"] and breakdown["needs_person"]
+    assert problem_total(breakdown) == 3
+
+
+def test_label_problems_count_toward_the_total():
+    findings = [Finding("q1", "MEANING CHANGED", "no_skip")]
+    label_findings = [Finding("q2", "answer labels", "label_routing")]
+    breakdown = results_breakdown(findings, label_findings)
+    assert problem_total(breakdown) == 1
+
+
+def test_problem_total_text_is_singular_for_one():
+    assert problem_total_text(0) == "0 problems found"
+    assert problem_total_text(1) == "1 problem found"
+    assert problem_total_text(3) == "3 problems found"
 
 
 # --- plain words ---------------------------------------------------------------

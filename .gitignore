@@ -88,3 +88,6 @@ secrets.json
 
 # Gemini answers kept between runs (local only)
 gemini_cache.json
+
+# Decisions for forms uploaded to the web page that aren't in the project
+reviews/

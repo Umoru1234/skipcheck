@@ -43,6 +43,44 @@ def review_path(form_path) -> Path:
     return Path(form_path).with_suffix(".review.json")
 
 
+def find_form_on_disk(name: str, content: bytes, root):
+    """Find a form file in the project matching an upload.
+
+    Same content wins; failing that, the same file name.  Returns the path
+    found, or None.
+    """
+    root = Path(root)
+    wanted_digest = hashlib.sha256(content).digest()
+    wanted_name = Path(name).name.lower()
+    by_name = None
+    for candidate in sorted(root.rglob("*.xlsx")):
+        if any(part.startswith(".") for part in candidate.relative_to(root).parts):
+            continue
+        try:
+            data = candidate.read_bytes()
+        except OSError:
+            continue
+        if hashlib.sha256(data).digest() == wanted_digest:
+            return candidate
+        if by_name is None and candidate.name.lower() == wanted_name:
+            by_name = candidate
+    return by_name
+
+
+def review_path_for_upload(name: str, content: bytes, root) -> Path:
+    """Where the decisions for an uploaded form live.
+
+    If the same form exists in the project (same content, else same file
+    name), its usual review file next to it is used, so decisions made in
+    the terminal and on the web page are one and the same.  Otherwise they
+    are kept in reviews/ under a name taken from the upload.
+    """
+    found = find_form_on_disk(name, content, root)
+    if found is not None:
+        return review_path(found)
+    return Path(root) / "reviews" / (Path(name).stem + ".review.json")
+
+
 class ReviewFile:
     """The saved decisions for one form."""
 
@@ -77,6 +115,7 @@ class ReviewFile:
                 for name, decision in self.decisions.items()
             }
         }
+        self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(
             json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
         )

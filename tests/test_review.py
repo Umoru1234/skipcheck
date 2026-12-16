@@ -9,7 +9,15 @@ from openpyxl import Workbook
 import review_questions
 from skipcheck.form_reader import read_form
 from skipcheck.meaning_check import GEMINI_MODEL, cache_key
-from skipcheck.review import ReviewFile, fingerprint, review_path
+from skipcheck.review import (
+    ReviewFile,
+    fingerprint,
+    review_path,
+    review_path_for_upload,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+SAMPLE = ROOT / "samples" / "sample_household.xlsx"
 
 LABELS = {
     "English (en)": "Does your household own a radio?",
@@ -202,3 +210,62 @@ def test_redo_with_unknown_question_is_refused(tmp_path, monkeypatch, capsys):
 
     assert code == 2
     assert "not a yes/no question" in out
+
+
+# --- uploaded forms find the same review file as the terminal screen -----------
+
+def test_upload_of_the_sample_finds_the_terminal_review_file():
+    content = SAMPLE.read_bytes()
+    assert review_path_for_upload("sample_household.xlsx", content, ROOT) == review_path(SAMPLE)
+    # content match works even when the upload was renamed
+    assert review_path_for_upload("renamed.xlsx", content, ROOT) == review_path(SAMPLE)
+
+
+def test_upload_matches_by_file_name_when_content_differs(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "household.xlsx").write_bytes(b"old version")
+    path = review_path_for_upload("household.xlsx", b"edited version", project)
+    assert path == project / "household.review.json"
+
+
+def test_content_match_beats_name_match(tmp_path):
+    project = tmp_path / "project"
+    (project / "a").mkdir(parents=True)
+    (project / "b").mkdir()
+    (project / "a" / "form.xlsx").write_bytes(b"same name, other content")
+    (project / "b" / "other.xlsx").write_bytes(b"the uploaded content")
+    path = review_path_for_upload("form.xlsx", b"the uploaded content", project)
+    assert path == project / "b" / "other.review.json"
+
+
+def test_unknown_upload_gets_a_stable_reviews_folder(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    path = review_path_for_upload("new_form.xlsx", b"brand new", project)
+    assert path == project / "reviews" / "new_form.review.json"
+    review = ReviewFile(path)
+    review.decide("owns_radio", "SAME MEANING", agreed=True, fingerprint_value="abc")
+    review.save()
+    again = ReviewFile(review_path_for_upload("new_form.xlsx", b"brand new", project))
+    assert again.get("owns_radio").verdict == "SAME MEANING"
+
+
+def test_page_and_terminal_share_one_review_file(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    form = project / "sample_household.xlsx"
+    content = SAMPLE.read_bytes()
+    form.write_bytes(content)
+
+    page_review = ReviewFile(
+        review_path_for_upload("sample_household.xlsx", content, project)
+    )
+    page_review.decide(
+        "missed_meal", "SAME MEANING", note="checked", agreed=False, fingerprint_value="fp"
+    )
+    page_review.save()
+
+    terminal_review = ReviewFile(review_path(form))
+    assert terminal_review.get("missed_meal").verdict == "SAME MEANING"
+    assert terminal_review.get("missed_meal").note == "checked"

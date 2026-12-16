@@ -62,8 +62,9 @@ class Finding:
 def results_breakdown(findings, label_findings) -> dict:
     """Group findings the way the results screen shows them, worst first.
 
-    The problem total counts meaning flips, label problems and "nobody
-    skipped"; questions that need a person are listed but counted apart.
+    Only a household getting the wrong follow-up counts as a problem:
+    meaning flips and label problems.  "Nobody skipped" and "needs a
+    person" are listed separately and not counted.
     """
     return {
         "meaning_flips": [f for f in findings if f.kind == "routing"],
@@ -76,6 +77,15 @@ def results_breakdown(findings, label_findings) -> dict:
             if f.kind in ("unclear", "unreviewed", "same_routing", "label_same_routing")
         ],
     }
+
+
+def problem_total(breakdown: dict) -> int:
+    """Problems where a household gets the wrong follow-up question."""
+    return len(breakdown["meaning_flips"]) + len(breakdown["label_problems"])
+
+
+def problem_total_text(total: int) -> str:
+    return "1 problem found" if total == 1 else f"{total} problems found"
 
 
 def answer_for_state(state, reading):

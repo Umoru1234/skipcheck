@@ -15,11 +15,18 @@ import streamlit as st
 from skipcheck.form_reader import read_form
 from skipcheck.label_check import check_labels, controlling_questions
 from skipcheck.meaning_check import MeaningChecker
-from skipcheck.review import ReviewFile, fingerprint, review_path
-from skipcheck.simulation import results_breakdown, simulate, simulate_label_flips
+from skipcheck.review import ReviewFile, fingerprint, review_path_for_upload
+from skipcheck.simulation import (
+    problem_total,
+    problem_total_text,
+    results_breakdown,
+    simulate,
+    simulate_label_flips,
+)
 from simulate_households import label_routing_sentences, routing_sentences
 
-CACHE = Path(__file__).resolve().parent / "gemini_cache.json"
+ROOT = Path(__file__).resolve().parent
+CACHE = ROOT / "gemini_cache.json"
 
 st.set_page_config(page_title="SkipCheck", page_icon="🔎", layout="wide")
 st.title("SkipCheck")
@@ -41,7 +48,9 @@ if uploaded is not None:
             form_path = folder / uploaded.name
             form_path.write_bytes(content)
             st.session_state.form = read_form(form_path)
-            st.session_state.review = ReviewFile(review_path(form_path))
+            st.session_state.review = ReviewFile(
+                review_path_for_upload(uploaded.name, content, ROOT)
+            )
             st.session_state.answers = {}
             st.session_state.form_digest = digest
         except Exception as error:  # a file that is not a usable XLSForm
@@ -108,8 +117,9 @@ if not answers:
 
 st.header("Review the AI's verdicts")
 st.caption(
-    "Agree with the AI, or set the verdict yourself. Decisions are saved next "
-    "to the form, so a later visit only asks about new or changed questions."
+    "Agree with the AI, or set the verdict yourself. Decisions are saved in "
+    "the form's review file, shared with the terminal screen, so a later "
+    "visit only asks about new or changed questions."
 )
 
 review = st.session_state.review
@@ -179,15 +189,11 @@ breakdown = results_breakdown(
 _, label_notes = check_labels(form)
 questions = {question.name: question for question in form.yes_no_questions}
 
-total = (
-    len(breakdown["meaning_flips"])
-    + len(breakdown["label_problems"])
-    + len(breakdown["nobody_skipped"])
-)
-st.subheader(f"{total} problems found")
+st.subheader(problem_total_text(problem_total(breakdown)))
 st.caption(
-    "Counts meaning flips, Yes/No answer label problems, and meaning changes "
-    "with nobody skipped. Questions that need a person are listed separately."
+    "Counts households that get the wrong follow-up question: meaning flips "
+    "and Yes/No answer label problems. Changes with nobody skipped, and "
+    "questions that need a person, are listed separately below."
 )
 
 if breakdown["meaning_flips"]:

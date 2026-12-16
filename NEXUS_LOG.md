@@ -21,4 +21,6 @@
 - Wrong count caught in my own new test: expected 8 findings on the tiny test form, really 6 (two questions are SAME MEANING); fixed before the run.
 - Tested the page on a second, unseen form (English and Spanish, small farm survey): results matched the hidden answer key exactly — 2 meaning flips, 1 Yes/No label problem, 1 meaning changed with nobody skipped, 1 needs a person. The form is not in the project.
 - First meaning check on a new form took about 2 minutes for 8 questions.
-- Tests: 72 pass, no Gemini calls.
+- Page improvements: meaning check asks up to 3 questions at once and waits/retries on 429; "Agree with all" button; unreviewed-count line under the total; flip sentences use the AI's own example household.
+- Bug found by hand and fixed: pressing "Agree with all" crashed with NameError (review was loaded after the button); now loaded first, and a Streamlit AppTest runs the page, presses the button, and checks every pending question is agreed.
+- Tests: 84 pass, no Gemini calls.

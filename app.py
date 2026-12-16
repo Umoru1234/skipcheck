@@ -173,6 +173,8 @@ st.caption(
     "the form's review file, shared with the terminal screen, so a later "
     "visit only asks about new or changed questions."
 )
+review = st.session_state.review
+
 if st.button("Agree with all"):
     items = [
         (question, form.choice_lists.get(question.choice_list, {}), answer.verdict)
@@ -184,7 +186,6 @@ if st.button("Agree with all"):
 
 show_all = st.toggle("Show all questions", value=False, key="show_all")
 
-review = st.session_state.review
 for question in form.yes_no_questions:
     answer = answers.get(question.name)
     if answer is None:

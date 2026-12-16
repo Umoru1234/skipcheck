@@ -17,4 +17,6 @@
 - Built the Streamlit web page (app.py): upload, meaning check with progress, review buttons, plain-word results; reuses the package modules, no copies; README start instructions; household wording rewritten from the question text.
 - Page fixes: uploaded forms find the terminal's review file by content or file name (unknown uploads go to reviews/); "1 problem found" singular; total counts only wrong follow-ups (label problems included), nobody-skipped and needs-a-person listed separately.
 - Result on the sample form: 3 problems (all_children_online, head_working, has_electricity label flip), matching the answer key.
-- Tests: 68 pass, no Gemini calls.
+- Page additions: tick box per controlling question with a "Select all" box (check runs only on ticked ones; button greys out when none ticked); "Show all questions" toggle above the review (default off, pending questions stay open); results count only checked questions and name how many were skipped.
+- Wrong count caught in my own new test: expected 8 findings on the tiny test form, really 6 (two questions are SAME MEANING); fixed before the run.
+- Tests: 72 pass, no Gemini calls.

@@ -10,9 +10,10 @@ import sys
 from pathlib import Path
 
 from skipcheck.form_reader import read_form
+from skipcheck.label_check import check_labels
 from skipcheck.meaning_check import MeaningChecker
 from skipcheck.review import ReviewFile, review_path
-from skipcheck.simulation import simulate
+from skipcheck.simulation import simulate, simulate_label_flips
 
 CACHE = Path(__file__).resolve().parent / "gemini_cache.json"
 
@@ -39,6 +40,62 @@ def _routing_sentences(form, question, household) -> list[str]:
                 f"but skips it in {', '.join(skipped_in)}."
             )
     return sentences
+
+
+def _label_routing_sentences(form, question, household) -> list[str]:
+    """Plain sentences about a label-flip household, in the readable languages."""
+    dependents: list[str] = []
+    for dependency in form.dependencies:
+        if dependency.question == question.name and dependency.dependent not in dependents:
+            dependents.append(dependency.dependent)
+
+    description = household.description.rstrip(".")
+    languages = list(household.codes.keys())
+    sentences = []
+    for dependent in dependents:
+        asked_in = [lang for lang in languages if dependent in household.asked[lang]]
+        skipped_in = [lang for lang in languages if dependent not in household.asked[lang]]
+        if asked_in and skipped_in:
+            sentences.append(
+                f"{description} is asked {dependent} in {', '.join(asked_in)} "
+                f"but skips it in {', '.join(skipped_in)}."
+            )
+    return sentences
+
+
+def label_report_lines(form, label_findings, notes) -> list[str]:
+    """The Yes/No answer label section of the report."""
+    questions = {question.name: question for question in form.yes_no_questions}
+    lines = ["", "Yes/No answer labels:"]
+    if not label_findings and not notes:
+        lines.append("  nothing flagged")
+        return lines
+
+    for finding in label_findings:
+        question = questions[finding.question]
+        lines.append(f"  {finding.question} - answer labels sit on wrong codes")
+        for household in finding.households:
+            lines.append(f"    {household.description}")
+            for language, stored in household.codes.items():
+                label = (
+                    form.choice_lists.get(question.choice_list, {})
+                    .get(stored, {})
+                    .get(language, stored)
+                )
+                asked = household.asked.get(language, [])
+                got = f"asked {', '.join(asked)}" if asked else "skips every follow-up"
+                lines.append(f"    {language}: picks '{label}', stored as '{stored}', {got}")
+            for sentence in _label_routing_sentences(form, question, household):
+                lines.append(f"    PROBLEM: {sentence}")
+        if finding.note:
+            lines.append(f"    note: {finding.note}")
+        elif finding.kind == "label_same_routing":
+            lines.append(f"    {finding.note}")
+        lines.append("")
+
+    for note in notes:
+        lines.append(f"  can't tell - {note.list_name} ({note.language}): {note.reason}")
+    return lines
 
 
 def report_lines(form, findings) -> list[str]:
@@ -113,6 +170,10 @@ def main(argv):
             return 1
 
     for line in report_lines(form, simulate(form, review, answers)):
+        print(line)
+
+    _, notes = check_labels(form)
+    for line in label_report_lines(form, simulate_label_flips(form), notes):
         print(line)
     return 0
 

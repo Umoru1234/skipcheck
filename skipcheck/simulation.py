@@ -18,6 +18,7 @@ open, so one question's effect is seen on its own.
 from dataclasses import dataclass, field
 
 from skipcheck.form_reader import parse_relevant
+from skipcheck.label_check import check_labels, stored_code_meaning
 
 # How a positive reading answers each state of facts, by quantity.
 #   state "all":  everyone in the group has the thing
@@ -131,7 +132,7 @@ def _follow_ups(form, rules, question_name, codes) -> dict[str, list[str]]:
             for dependent in dependents
             if _asked(rules, dependent, question_name, codes[language])
         ]
-        for language in form.languages
+        for language in codes
     }
 
 
@@ -235,5 +236,77 @@ def simulate(form, review, answers) -> list[Finding]:
         patterns = {tuple(asked) for asked in household.asked.values()}
         kind = "routing" if len(patterns) > 1 else "same_routing"
         findings.append(Finding(question.name, confirmed, kind, [household]))
+
+    return findings
+
+
+def simulate_label_flips(form) -> list[Finding]:
+    """Simulate households for questions whose answer labels sit on wrong codes.
+
+    For each code the question's skip rules look for, a household whose true
+    answer is that code picks the label that *means* it in each language.
+    The code that label is stored as is then run through the real rules.
+    Languages the word lists cannot read are noted, never guessed.
+    """
+    flips, _ = check_labels(form)
+    if not flips:
+        return []
+
+    rules = _rules_by_dependent(form)
+    affected = {flip.question for flip in flips}
+    findings: list[Finding] = []
+
+    for question in form.yes_no_questions:
+        if question.name not in affected:
+            continue
+
+        wanted_codes: list[str] = []
+        for dependency in form.dependencies:
+            if dependency.question != question.name:
+                continue
+            for _, code in parse_relevant(dependency.clause) or []:
+                if code not in wanted_codes:
+                    wanted_codes.append(code)
+
+        for wanted in wanted_codes:
+            resolved: dict[str, str] = {}
+            unresolved: list[str] = []
+            for language in form.languages:
+                stored = stored_code_meaning(form, question, language, wanted)
+                if stored is None:
+                    unresolved.append(language)
+                else:
+                    resolved[language] = stored
+
+            note = ""
+            if unresolved:
+                note = (
+                    f"can't tell which label means '{wanted}' in "
+                    f"{', '.join(unresolved)}"
+                )
+
+            if not resolved or len(set(resolved.values())) < 2:
+                findings.append(
+                    Finding(
+                        question.name,
+                        "answer labels",
+                        "label_same_routing",
+                        note=note
+                        or "labels sit on wrong codes, but the same follow-ups are asked in each language",
+                    )
+                )
+                continue
+
+            asked = _follow_ups(form, rules, question.name, resolved)
+            reference = question.labels.get(form.languages[0], question.name)
+            description = (
+                f'A household whose true answer to "{reference}" is \'{wanted}\'.'
+            )
+            household = Household(wanted, description, "", resolved, asked)
+            findings.append(
+                Finding(
+                    question.name, "answer labels", "label_routing", [household], note
+                )
+            )
 
     return findings

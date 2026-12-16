@@ -1,0 +1,239 @@
+"""Simulate example households through an XLSForm's skip rules.
+
+Pure logic: no printing and no Gemini calls.  The screen that shows the
+results is simulate_households.py.
+
+For every yes/no question the person confirmed as MEANING CHANGED, a
+"distinguishing household" is built: a made-up state of facts under which
+the languages' readings give different answers.  Each answer is stored as
+a code ('yes' or 'no'); those codes are then run through the form's real
+relevant rules to see which follow-ups the household gets in each language.
+
+When a follow-up rule mentions other questions too (for example
+``${missed_meal} = 'yes' and ${head_working} = 'no'``), those other
+questions are assumed to answer whatever keeps their part of the rule
+open, so one question's effect is seen on its own.
+"""
+
+from dataclasses import dataclass, field
+
+from skipcheck.form_reader import parse_relevant
+
+# How a positive reading answers each state of facts, by quantity.
+#   state "all":  everyone in the group has the thing
+#   state "some": some do and some don't
+#   state "none": nobody does
+_POSITIVE = {
+    "all": {"all": "yes", "any": "yes", "none": "no"},
+    "some": {"all": "no", "any": "yes", "none": "no"},
+    "none": {"all": "no", "any": "no", "none": "yes"},
+}
+# A negative reading asks about the opposite of the thing, so it is answered
+# as if the state of facts were turned inside out.
+_COMPLEMENT = {"all": "none", "some": "some", "none": "all"}
+
+# Tried in this order; the first state where the languages disagree wins.
+_STATE_ORDER = ["some", "all", "none", "true", "false"]
+
+
+@dataclass
+class Household:
+    """One made-up household and what happens to it in each language."""
+
+    state: str
+    description: str
+    example: str  # the AI's own example sentence, if it gave one
+    codes: dict[str, str]  # language -> stored answer code
+    asked: dict[str, list[str]]  # language -> follow-up questions asked
+
+
+@dataclass
+class Finding:
+    """What the simulation concluded about one yes/no question."""
+
+    question: str
+    confirmed: str  # the verdict the person confirmed
+    kind: str  # routing / same_routing / no_skip / needs_person / unclear / unreviewed
+    households: list[Household] = field(default_factory=list)
+    note: str = ""
+
+
+def answer_for_state(state, reading):
+    """The answer ('yes'/'no') a reading gives in a state of facts, or None.
+
+    States "all", "some" and "none" fit readings with a real quantity;
+    "true"/"false" fit readings whose quantity is unclear and only the
+    polarity carries meaning.
+    """
+    quantity = reading["quantity"]
+    polarity = reading["polarity"]
+    if state in ("true", "false"):
+        if quantity != "unclear":
+            return None
+        positive = "yes" if state == "true" else "no"
+        if polarity == "negative":
+            return "no" if positive == "yes" else "yes"
+        return positive
+    if quantity not in _POSITIVE[state]:
+        return None
+    effective = state if polarity == "positive" else _COMPLEMENT[state]
+    return _POSITIVE[effective][quantity]
+
+
+def _describe_state(state, reading) -> str:
+    who, what = reading["who"], reading["what"]
+    if state == "some":
+        return f"A household where only some of them ({who}) {what}."
+    if state == "all":
+        return f"A household where all of them ({who}) {what}."
+    if state == "none":
+        return f"A household where none of them ({who}) {what}."
+    if state == "true":
+        return f"A household where this is true: {what} ({who})."
+    return f"A household where this is not true: {what} ({who})."
+
+
+def _rules_by_dependent(form) -> dict[str, list[tuple[str, str]]]:
+    """Every dependent question's full rule, as (question, code) pieces."""
+    rules: dict[str, list[tuple[str, str]]] = {}
+    for dependency in form.dependencies:
+        rules.setdefault(dependency.dependent, []).extend(
+            parse_relevant(dependency.clause) or []
+        )
+    return rules
+
+
+def _asked(rules, dependent, question_name, code) -> bool:
+    """Is this follow-up asked, given our question's code in one language?
+
+    Clauses about other questions are assumed to be satisfied.
+    """
+    others: dict[str, str] = {}
+    for other, wanted in rules[dependent]:
+        if other == question_name:
+            if wanted != code:
+                return False
+        else:
+            if other in others and others[other] != wanted:
+                return False  # the rule asks the same question for two codes
+            others[other] = wanted
+    return True
+
+
+def _follow_ups(form, rules, question_name, codes) -> dict[str, list[str]]:
+    dependents: list[str] = []
+    for dependency in form.dependencies:
+        if dependency.question == question_name and dependency.dependent not in dependents:
+            dependents.append(dependency.dependent)
+    return {
+        language: [
+            dependent
+            for dependent in dependents
+            if _asked(rules, dependent, question_name, codes[language])
+        ]
+        for language in form.languages
+    }
+
+
+def _build_household(form, rules, question, answer):
+    """Returns (Household, "") or (None, reason)."""
+    readings = answer.readings or {}
+    missing = [language for language in form.languages if language not in readings]
+    if missing:
+        return None, "no saved reading for every language"
+
+    for state in _STATE_ORDER:
+        answers = {}
+        for language in form.languages:
+            value = answer_for_state(state, readings[language])
+            if value is None:
+                break
+            answers[language] = value
+        else:
+            if len(set(answers.values())) > 1:
+                asked = _follow_ups(form, rules, question.name, answers)
+                reference = readings[form.languages[0]]
+                return (
+                    Household(
+                        state,
+                        _describe_state(state, reference),
+                        answer.example_household,
+                        answers,
+                        asked,
+                    ),
+                    "",
+                )
+
+    return None, "the readings never give different answers in a state of facts this module can build"
+
+
+def simulate(form, review, answers) -> list[Finding]:
+    """Simulate every reviewed yes/no question on the form.
+
+    "review" holds the person's confirmed decisions; "answers" maps a
+    question name to its saved meaning-check Answer.
+    """
+    rules = _rules_by_dependent(form)
+    findings: list[Finding] = []
+
+    for question in form.yes_no_questions:
+        decision = review.get(question.name)
+        if decision is None:
+            findings.append(
+                Finding(question.name, "", "unreviewed", note="not reviewed yet")
+            )
+            continue
+
+        confirmed = decision.verdict
+        if confirmed == "SAME MEANING":
+            continue
+        if confirmed == "NEEDS A PERSON TO DECIDE":
+            findings.append(
+                Finding(
+                    question.name,
+                    confirmed,
+                    "needs_person",
+                    note="a person has to decide first",
+                )
+            )
+            continue
+
+        # MEANING CHANGED (confirmed)
+        dependents = [
+            dependency.dependent
+            for dependency in form.dependencies
+            if dependency.question == question.name
+        ]
+        if not dependents:
+            findings.append(
+                Finding(
+                    question.name,
+                    confirmed,
+                    "no_skip",
+                    note="meaning changed, nobody skipped",
+                )
+            )
+            continue
+
+        answer = answers.get(question.name)
+        if answer is None:
+            findings.append(
+                Finding(
+                    question.name,
+                    confirmed,
+                    "unclear",
+                    note="no saved reading to build a household from",
+                )
+            )
+            continue
+
+        household, problem = _build_household(form, rules, question, answer)
+        if household is None:
+            findings.append(Finding(question.name, confirmed, "unclear", note=problem))
+            continue
+
+        patterns = {tuple(asked) for asked in household.asked.values()}
+        kind = "routing" if len(patterns) > 1 else "same_routing"
+        findings.append(Finding(question.name, confirmed, kind, [household]))
+
+    return findings

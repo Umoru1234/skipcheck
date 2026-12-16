@@ -1,0 +1,234 @@
+"""Tests for skipcheck.simulation and its report.  No Gemini is called."""
+
+import pytest
+from openpyxl import Workbook
+
+from simulate_households import report_lines
+from skipcheck.form_reader import read_form
+from skipcheck.meaning_check import Answer
+from skipcheck.review import ReviewFile
+from skipcheck.simulation import answer_for_state, simulate
+
+EN, FR = "English (en)", "French (fr)"
+
+
+def reading(quantity, polarity, who="the group", what="the thing"):
+    return {
+        "who": who,
+        "what": what,
+        "quantity": quantity,
+        "polarity": polarity,
+        "time_frame": "",
+        "deciding_words": {},
+    }
+
+
+def make_answer(name, verdict, readings, example=""):
+    return Answer(name, verdict, readings, example, raw="", from_cache=True)
+
+
+def make_form(tmp_path):
+    form = tmp_path / "form.xlsx"
+    workbook = Workbook()
+    survey = workbook.active
+    survey.title = "survey"
+    survey.append(
+        ["type", "name", f"label::{EN}", f"label::{FR}", "relevant"]
+    )
+    rows = [
+        ("select_one yes_no", "q_any", "Can every child get online?", "Au moins un enfant peut-il se connecter ?", ""),
+        ("text", "f_any", "What stops them?", "Qu'est-ce qui les en empêche ?", "${q_any} = 'no'"),
+        ("select_one yes_no", "q_pol", "Is the head working?", "Le chef est-il sans emploi ?", ""),
+        ("text", "f_pol", "Why not working?", "Pourquoi ne travaille-t-il pas ?", "${q_pol} = 'no'"),
+        ("select_one yes_no", "q_radio", "Own a radio?", "Possédez-vous une radio ?", ""),
+        ("select_one yes_no", "gate_meal", "Miss a meal?", "S'est-il privé d'un repas ?", ""),
+        ("select_one yes_no", "gate_working", "Is the head working?", "Le chef est-il sans emploi ?", ""),
+        ("text", "f_both", "Asked for extra support?", "A-t-il demandé une aide ?", "${gate_meal} = 'yes' and ${gate_working} = 'no'"),
+        ("select_one yes_no", "q_cash", "Cash support?", "Aide en espèces ?", ""),
+        ("select_one yes_no", "q_same", "Own a bike?", "Possédez-vous un vélo ?", ""),
+        ("select_one yes_no", "q_odd", "Own a boat?", "Possédez-vous un bateau ?", ""),
+        ("text", "f_odd", "What kind of boat?", "Quel genre de bateau ?", "${q_odd} = 'no'"),
+    ]
+    for row in rows:
+        survey.append(list(row))
+    choices = workbook.create_sheet("choices")
+    choices.append(["list_name", "name", f"label::{EN}", f"label::{FR}"])
+    choices.append(["yes_no", "yes", "Yes", "Oui"])
+    choices.append(["yes_no", "no", "No", "Non"])
+    workbook.save(form)
+    return read_form(form)
+
+
+def setup(tmp_path):
+    form = make_form(tmp_path)
+    review = ReviewFile(tmp_path / "form.review.json")
+    decisions = {
+        "q_any": "MEANING CHANGED",
+        "q_pol": "MEANING CHANGED",
+        "q_radio": "MEANING CHANGED",
+        "gate_meal": "SAME MEANING",
+        "gate_working": "MEANING CHANGED",
+        "q_cash": "NEEDS A PERSON TO DECIDE",
+        "q_same": "SAME MEANING",
+        "q_odd": "MEANING CHANGED",
+    }
+    for name, verdict in decisions.items():
+        review.decide(name, verdict, agreed=True, fingerprint_value="x")
+
+    answers = {
+        # AI says MEANING CHANGED for gate_meal; the person overrode it to SAME.
+        "gate_meal": make_answer(
+            "gate_meal", "MEANING CHANGED", {EN: reading("any", "positive"), FR: reading("any", "positive")}
+        ),
+        "q_any": make_answer(
+            "q_any",
+            "MEANING CHANGED",
+            {
+                EN: reading("all", "positive", "children in the household", "get online at home"),
+                FR: reading("any", "positive", "children in the household", "get online at home"),
+            },
+            example="Two children, only one online.",
+        ),
+        "q_pol": make_answer(
+            "q_pol",
+            "MEANING CHANGED",
+            {
+                EN: reading("unclear", "positive", "the head of household", "working"),
+                FR: reading("unclear", "negative", "the head of household", "working"),
+            },
+        ),
+        "q_radio": make_answer(
+            "q_radio",
+            "MEANING CHANGED",
+            {EN: reading("any", "positive", "your household", "own a radio"), FR: reading("any", "positive", "your household", "own a radio")},
+        ),
+        "gate_working": make_answer(
+            "gate_working",
+            "MEANING CHANGED",
+            {EN: reading("unclear", "positive"), FR: reading("unclear", "negative")},
+        ),
+        "q_cash": make_answer(
+            "q_cash",
+            "NEEDS A PERSON TO DECIDE",
+            {EN: reading("any", "positive"), FR: reading("any", "positive")},
+        ),
+        "q_same": make_answer(
+            "q_same",
+            "SAME MEANING",
+            {EN: reading("any", "positive"), FR: reading("any", "positive")},
+        ),
+        "q_odd": make_answer(
+            "q_odd",
+            "MEANING CHANGED",
+            {EN: reading("any", "positive"), FR: reading("any", "positive")},
+        ),
+    }
+    return form, review, answers
+
+
+def findings_by_name(form, review, answers):
+    return {finding.question: finding for finding in simulate(form, review, answers)}
+
+
+# --- the states of facts -------------------------------------------------------
+
+def test_answer_table_handles_quantity_and_polarity():
+    assert answer_for_state("all", reading("all", "positive")) == "yes"
+    assert answer_for_state("some", reading("all", "positive")) == "no"
+    assert answer_for_state("some", reading("any", "positive")) == "yes"
+    assert answer_for_state("all", reading("all", "negative")) == "no"
+    assert answer_for_state("none", reading("all", "negative")) == "yes"
+    assert answer_for_state("true", reading("unclear", "positive")) == "yes"
+    assert answer_for_state("true", reading("unclear", "negative")) == "no"
+    assert answer_for_state("true", reading("all", "positive")) is None
+
+
+# --- one finding per kind ------------------------------------------------------
+
+def test_all_vs_any_household_skips_follow_up_in_french(tmp_path):
+    form, review, answers = setup(tmp_path)
+    finding = findings_by_name(form, review, answers)["q_any"]
+
+    assert finding.kind == "routing"
+    household = finding.households[0]
+    assert household.state == "some"
+    assert household.codes == {EN: "no", FR: "yes"}
+    assert household.asked == {EN: ["f_any"], FR: []}
+
+
+def test_polarity_flip_household_skips_follow_up_in_english(tmp_path):
+    form, review, answers = setup(tmp_path)
+    finding = findings_by_name(form, review, answers)["q_pol"]
+
+    assert finding.kind == "routing"
+    household = finding.households[0]
+    assert household.state == "true"
+    assert household.codes == {EN: "yes", FR: "no"}
+    assert household.asked == {EN: [], FR: ["f_pol"]}
+
+
+def test_two_gate_rule_holds_the_other_gate_open(tmp_path):
+    form, review, answers = setup(tmp_path)
+    finding = findings_by_name(form, review, answers)["gate_working"]
+
+    assert finding.kind == "routing"
+    assert finding.households[0].asked == {EN: [], FR: ["f_both"]}
+
+
+def test_changed_question_with_no_dependents_is_reported_as_nobody_skipped(tmp_path):
+    form, review, answers = setup(tmp_path)
+    finding = findings_by_name(form, review, answers)["q_radio"]
+
+    assert finding.kind == "no_skip"
+    assert finding.note == "meaning changed, nobody skipped"
+
+
+def test_needs_a_person_gets_no_simulation(tmp_path):
+    form, review, answers = setup(tmp_path)
+    finding = findings_by_name(form, review, answers)["q_cash"]
+
+    assert finding.kind == "needs_person"
+    assert finding.households == []
+
+
+def test_same_meaning_is_not_reported(tmp_path):
+    form, review, answers = setup(tmp_path)
+    assert "q_same" not in findings_by_name(form, review, answers)
+
+
+def test_confirmed_decision_beats_the_raw_ai_verdict(tmp_path):
+    form, review, answers = setup(tmp_path)
+    assert answers["gate_meal"].verdict == "MEANING CHANGED"
+    assert "gate_meal" not in findings_by_name(form, review, answers)
+
+
+def test_unreviewed_question_is_flagged_not_simulated(tmp_path):
+    form, review, answers = setup(tmp_path)
+    review.decisions.pop("q_any")
+    finding = findings_by_name(form, review, answers)["q_any"]
+    assert finding.kind == "unreviewed"
+    assert finding.households == []
+
+
+def test_readings_that_never_differ_are_not_guessed(tmp_path):
+    form, review, answers = setup(tmp_path)
+    finding = findings_by_name(form, review, answers)["q_odd"]
+    assert finding.kind == "unclear"
+    assert finding.households == []
+
+
+# --- plain words ---------------------------------------------------------------
+
+def test_report_reads_in_plain_words(tmp_path):
+    form, review, answers = setup(tmp_path)
+    text = "\n".join(report_lines(form, simulate(form, review, answers)))
+
+    assert "q_any - MEANING CHANGED (you confirmed this)" in text
+    assert "English (en): answers No (code 'no'), asked f_any" in text
+    assert "French (fr): answers Oui (code 'yes'), skips every follow-up" in text
+    assert (
+        "is asked f_any in English (en) but skips it in French (fr)." in text
+    )
+    assert "q_radio - meaning changed, nobody skipped" in text
+    assert "q_cash - needs a person to decide first; no simulation" in text
+    assert "Problems where a household skips a follow-up: 3" in text

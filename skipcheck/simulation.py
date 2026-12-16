@@ -197,16 +197,19 @@ def _build_household(form, rules, question, answer):
     return None, "the readings never give different answers in a state of facts this module can build"
 
 
-def simulate(form, review, answers) -> list[Finding]:
+def simulate(form, review, answers, only=None) -> list[Finding]:
     """Simulate every reviewed yes/no question on the form.
 
     "review" holds the person's confirmed decisions; "answers" maps a
-    question name to its saved meaning-check Answer.
+    question name to its saved meaning-check Answer.  "only" limits the
+    simulation to those question names; the rest are left out entirely.
     """
     rules = _rules_by_dependent(form)
     findings: list[Finding] = []
 
     for question in form.yes_no_questions:
+        if only is not None and question.name not in only:
+            continue
         decision = review.get(question.name)
         if decision is None:
             findings.append(
@@ -269,13 +272,14 @@ def simulate(form, review, answers) -> list[Finding]:
     return findings
 
 
-def simulate_label_flips(form) -> list[Finding]:
+def simulate_label_flips(form, only=None) -> list[Finding]:
     """Simulate households for questions whose answer labels sit on wrong codes.
 
     For each code the question's skip rules look for, a household whose true
     answer is that code picks the label that *means* it in each language.
     The code that label is stored as is then run through the real rules.
     Languages the word lists cannot read are noted, never guessed.
+    "only" limits the simulation to those question names.
     """
     flips, _ = check_labels(form)
     if not flips:
@@ -287,6 +291,8 @@ def simulate_label_flips(form) -> list[Finding]:
 
     for question in form.yes_no_questions:
         if question.name not in affected:
+            continue
+        if only is not None and question.name not in only:
             continue
 
         wanted_codes: list[str] = []

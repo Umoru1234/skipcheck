@@ -121,6 +121,13 @@ def test_correct_lists_are_not_simulated(tmp_path):
     assert "q_strange" not in findings
 
 
+def test_flip_simulation_can_be_limited_to_some_questions(tmp_path):
+    form = make_form(tmp_path)
+    assert simulate_label_flips(form, only={"q_ok"}) == []
+    findings = simulate_label_flips(form, only={"has_electricity"})
+    assert [finding.question for finding in findings] == ["has_electricity"]
+
+
 def test_stored_code_meaning_is_unique_or_unknown(tmp_path):
     form = make_form(tmp_path)
     question = {q.name: q for q in form.yes_no_questions}["has_electricity"]

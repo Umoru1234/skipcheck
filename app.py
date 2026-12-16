@@ -53,6 +53,10 @@ if uploaded is not None:
             )
             st.session_state.answers = {}
             st.session_state.form_digest = digest
+            # a new form starts with everything ticked and boxes closed
+            for key in [k for k in st.session_state if k.startswith("check-")]:
+                del st.session_state[key]
+            st.session_state.pop("show_all", None)
         except Exception as error:  # a file that is not a usable XLSForm
             st.session_state.pop("form", None)
             st.error(f"That file could not be read as an XLSForm: {error}")
@@ -91,16 +95,55 @@ st.caption(
     "only new or edited questions are sent to Gemini."
 )
 
-if st.button("Run meaning check", type="primary"):
+controlling = controlling_questions(form)
+controlling_names = {question.name for question in controlling}
+for question in controlling:
+    st.session_state.setdefault(f"check-{question.name}", True)
+
+if controlling:
+    all_ticked = all(
+        st.session_state[f"check-{question.name}"] for question in controlling
+    )
+    select_all = st.checkbox("Select all", value=all_ticked)
+    if select_all != all_ticked:
+        for question in controlling:
+            st.session_state[f"check-{question.name}"] = select_all
+        st.rerun()
+
+    for question in controlling:
+        st.checkbox(
+            f"{question.name} — {question.labels.get(form.languages[0], '')}",
+            key=f"check-{question.name}",
+        )
+
+ticked = [
+    question.name
+    for question in controlling
+    if st.session_state.get(f"check-{question.name}", True)
+]
+skipped = [
+    question.name for question in controlling if question.name not in ticked
+]
+
+if controlling and not ticked:
+    st.caption("Tick at least one question to run the check.")
+
+if st.button(
+    "Run meaning check", type="primary", disabled=bool(controlling) and not ticked
+):
+    to_check = [
+        question
+        for question in form.yes_no_questions
+        if question.name not in controlling_names or question.name in ticked
+    ]
     checker = MeaningChecker(CACHE)
     answers = st.session_state.answers
-    questions = form.yes_no_questions
     progress = st.progress(0.0, text="Starting…")
     try:
-        for index, question in enumerate(questions, start=1):
+        for index, question in enumerate(to_check, start=1):
             progress.progress(
-                (index - 1) / len(questions),
-                text=f"Checking {question.name} ({index} of {len(questions)})…",
+                (index - 1) / len(to_check),
+                text=f"Checking {question.name} ({index} of {len(to_check)})…",
             )
             options = form.choice_lists.get(question.choice_list, {})
             answers[question.name] = checker.check(question, options)
@@ -121,6 +164,7 @@ st.caption(
     "the form's review file, shared with the terminal screen, so a later "
     "visit only asks about new or changed questions."
 )
+show_all = st.toggle("Show all questions", value=False, key="show_all")
 
 review = st.session_state.review
 for question in form.yes_no_questions:
@@ -133,7 +177,7 @@ for question in form.yes_no_questions:
     pending = review.is_pending(question.name, mark)
     status = "needs your review" if pending else decision.verdict
 
-    with st.expander(f"{question.name} — {status}", expanded=pending):
+    with st.expander(f"{question.name} — {status}", expanded=pending or show_all):
         st.markdown(f"**AI verdict: {answer.verdict}**")
         for language, reading in answer.readings.items():
             st.markdown(
@@ -183,8 +227,14 @@ for question in form.yes_no_questions:
 # --- results ------------------------------------------------------------------
 
 st.header("Results")
+checked = {
+    question.name
+    for question in form.yes_no_questions
+    if question.name not in controlling_names or question.name in ticked
+}
 breakdown = results_breakdown(
-    simulate(form, review, answers), simulate_label_flips(form)
+    simulate(form, review, answers, only=checked),
+    simulate_label_flips(form, only=checked),
 )
 _, label_notes = check_labels(form)
 questions = {question.name: question for question in form.yes_no_questions}
@@ -195,6 +245,9 @@ st.caption(
     "and Yes/No answer label problems. Changes with nobody skipped, and "
     "questions that need a person, are listed separately below."
 )
+if skipped:
+    word = "question" if len(skipped) == 1 else "questions"
+    st.caption(f"Skipped {len(skipped)} {word} (not ticked): {', '.join(skipped)}.")
 
 if breakdown["meaning_flips"]:
     st.markdown("#### A household loses a follow-up question (meaning flipped)")

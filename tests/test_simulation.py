@@ -272,6 +272,31 @@ def test_problem_total_text_is_singular_for_one():
     assert problem_total_text(3) == "3 problems found"
 
 
+# --- limiting the simulation to ticked questions -------------------------------
+
+def test_simulate_can_be_limited_to_some_questions(tmp_path):
+    form, review, answers = setup(tmp_path)
+    findings = simulate(form, review, answers, only={"q_pol"})
+    assert [finding.question for finding in findings] == ["q_pol"]
+
+    findings = simulate(form, review, answers, only={"q_any", "q_radio"})
+    assert [finding.question for finding in findings] == ["q_any", "q_radio"]
+
+
+def test_limited_simulation_still_reports_unreviewed_questions(tmp_path):
+    form, review, answers = setup(tmp_path)
+    review.decisions.pop("q_radio")
+    findings = simulate(form, review, answers, only={"q_radio"})
+    assert findings[0].kind == "unreviewed"
+
+
+def test_without_only_everything_is_simulated(tmp_path):
+    form, review, answers = setup(tmp_path)
+    findings = simulate(form, review, answers)
+    # every yes/no question except the two confirmed SAME MEANING
+    assert len(findings) == 6
+
+
 # --- plain words ---------------------------------------------------------------
 
 def test_report_reads_in_plain_words(tmp_path):

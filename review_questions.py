@@ -1,11 +1,14 @@
 """Review the AI's meaning-check verdicts and record your decisions.
 
 Usage:  python review_questions.py samples/sample_household.xlsx
+        python review_questions.py samples/sample_household.xlsx --redo missed_meal
 
 Only questions that are new, or whose labels, answer options or AI verdict
-changed since you last decided, are shown.
+changed since you last decided, are shown.  --redo asks about one question
+again by name, even if it was already decided.
 """
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -61,22 +64,39 @@ def ask():
 
 
 def main(argv):
-    if len(argv) != 1:
-        print("usage: python review_questions.py <form.xlsx>")
-        return 2
+    parser = argparse.ArgumentParser(
+        description="Review the AI's meaning-check verdicts and record your decisions."
+    )
+    parser.add_argument("form", help="path to the .xlsx form")
+    parser.add_argument(
+        "--redo",
+        action="append",
+        default=[],
+        metavar="QUESTION",
+        help="ask about this question again, even if already decided",
+    )
+    args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
 
-    form = read_form(Path(argv[0]))
+    form = read_form(Path(args.form))
     checker = MeaningChecker(CACHE)
-    review = ReviewFile(review_path(argv[0]))
+    review = ReviewFile(review_path(args.form))
+
+    known_names = {question.name for question in form.yes_no_questions}
+    unknown = [name for name in args.redo if name not in known_names]
+    if unknown:
+        for name in unknown:
+            print(f"--redo: {name} is not a yes/no question on this form")
+        return 2
+    redo = set(args.redo)
 
     asked = 0
     for question in form.yes_no_questions:
         options = form.choice_lists.get(question.choice_list, {})
         answer = checker.check(question, options)
         mark = fingerprint(question.labels, options, answer.verdict)
-        if not review.is_pending(question.name, mark):
+        if question.name not in redo and not review.is_pending(question.name, mark):
             continue
 
         asked += 1

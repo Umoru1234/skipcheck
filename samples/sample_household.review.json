@@ -1,0 +1,52 @@
+{
+  "questions": {
+    "all_children_online": {
+      "verdict": "MEANING CHANGED",
+      "agreed": true,
+      "note": "",
+      "fingerprint": "09fe23e5f9c2944fa64f5c3377c85f5947e1b6788f89426393e3c0dbbe1e6f95"
+    },
+    "missed_meal": {
+      "verdict": "SAME MEANING",
+      "agreed": false,
+      "note": "AI false alarm, checked by hand",
+      "fingerprint": "a5951f225b8b3705abfa6dd5d4d76fa45273d888d3845ee61c253e95a1a2c77c"
+    },
+    "head_working": {
+      "verdict": "MEANING CHANGED",
+      "agreed": true,
+      "note": "",
+      "fingerprint": "259fcf8ab55da4e37af44b211647a74eb392af1b1f1984a7a7c44bc03d5424be"
+    },
+    "extra_support": {
+      "verdict": "SAME MEANING",
+      "agreed": true,
+      "note": "",
+      "fingerprint": "fb961ea45c764e31981d27c1b0c2e3e537869c1b003d314b79c8c8159a861db7"
+    },
+    "cash_support": {
+      "verdict": "NEEDS A PERSON TO DECIDE",
+      "agreed": true,
+      "note": "",
+      "fingerprint": "1dd8529df3d0207bba08781120e7176c27813837c0f7d9a44098ff0a87186376"
+    },
+    "has_electricity": {
+      "verdict": "SAME MEANING",
+      "agreed": true,
+      "note": "",
+      "fingerprint": "b8a346209a983d6a491e78698dcc93e603c87bbca89bfe19bc0b0de3e32f0174"
+    },
+    "owns_radio": {
+      "verdict": "SAME MEANING",
+      "agreed": true,
+      "note": "",
+      "fingerprint": "113a2dc73ccda7502a8b68fdeee32d8aa01042ffba31b49cc0bd4292b58456fb"
+    },
+    "owns_bicycle": {
+      "verdict": "MEANING CHANGED",
+      "agreed": true,
+      "note": "",
+      "fingerprint": "77cd2846c1c993f64a60a72668fcf0597a3efb01c43c56ca9118f0da464ff371"
+    }
+  }
+}

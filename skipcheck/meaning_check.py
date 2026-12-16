@@ -13,7 +13,7 @@ import json
 import re
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 # --- settings -----------------------------------------------------------------
@@ -41,7 +41,29 @@ INSTRUCTION = (
 )
 
 # How the answer must be shaped so it can be read without guessing.
+# "example_answers" says what the example household would answer in each
+# language, so a meaning flip can be run through the form's skip rules.
 JSON_SHAPE = """Answer as JSON only, in exactly this shape:
+{
+  "readings": {
+    "<language name, exactly as written above>": {
+      "who": "...",
+      "what": "...",
+      "quantity": "all" | "any" | "none" | "unclear",
+      "polarity": "positive" | "negative",
+      "time_frame": "...",
+      "deciding_words": {"who": "...", "what": "...", "quantity": "...", "polarity": "...", "time_frame": "..."}
+    }
+  },
+  "verdict": "SAME MEANING" | "MEANING CHANGED" | "NEEDS A PERSON TO DECIDE",
+  "example_household": "one example household, or an empty string",
+  "example_answers": {"<language name, exactly as written above>": "yes" | "no"}
+}"""
+
+# The shape answers were asked for before "example_answers" existed.  Cache
+# entries saved with it are still read; only a question that actually needs
+# example answers is asked again.
+LEGACY_JSON_SHAPE = """Answer as JSON only, in exactly this shape:
 {
   "readings": {
     "<language name, exactly as written above>": {
@@ -72,6 +94,7 @@ class Answer:
     raw: str  # the model's reply, kept for the record
     from_cache: bool = False
     note: str = ""  # why readings are empty, when they are
+    example_answers: dict = field(default_factory=dict)  # language -> "yes"/"no"
 
 
 # --- prompt -------------------------------------------------------------------
@@ -96,13 +119,13 @@ def build_prompt(question, options) -> str:
     return "\n".join(lines)
 
 
-def cache_key(model: str, question, options) -> str:
+def cache_key(model: str, question, options, shape=None) -> str:
     """A fingerprint of everything that decides the answer to a question."""
     payload = json.dumps(
         {
             "model": model,
             "instruction": INSTRUCTION,
-            "shape": JSON_SHAPE,
+            "shape": JSON_SHAPE if shape is None else shape,
             "question": question.name,
             "labels": question.labels,
             "options": options,
@@ -184,6 +207,17 @@ def parse_answer(text: str, languages):
             return None
         if not all(isinstance(value, str) for value in words.values()):
             return None
+
+    # Example answers are optional: old saved replies do not have them, and a
+    # value that is not yes/no is dropped rather than guessed at.
+    example_answers = {}
+    raw_answers = data.get("example_answers")
+    if isinstance(raw_answers, dict):
+        for language in languages:
+            value = _reading_for(raw_answers, language)
+            if isinstance(value, str) and value.strip().lower() in ("yes", "no"):
+                example_answers[language] = value.strip().lower()
+    data["example_answers"] = example_answers
     return data
 
 
@@ -282,10 +316,25 @@ class MeaningChecker:
         # check_many saves answers from several threads at once.
         self._lock = threading.Lock()
 
-    def check(self, question, options) -> Answer:
+    def _lookup(self, question, options, use_legacy: bool = True):
+        """Find a saved answer: the current key first, then the old key."""
         key = cache_key(self.model, question, options)
         if key in self.cache:
-            return self._answer_from(question, self.cache[key], from_cache=True)
+            return self._answer_from(question, self.cache[key], from_cache=True), key
+        if use_legacy:
+            legacy_key = cache_key(
+                self.model, question, options, shape=LEGACY_JSON_SHAPE
+            )
+            if legacy_key in self.cache:
+                return self._answer_from(question, self.cache[legacy_key], from_cache=True), key
+        return None, key
+
+    def check(self, question, options, use_legacy: bool = True) -> Answer:
+        """One question's answer.  use_legacy=False asks Gemini again even if
+        an older saved answer exists (used to get example answers)."""
+        answer, key = self._lookup(question, options, use_legacy)
+        if answer is not None:
+            return answer
         return self._check_one(question, options, key)
 
     def check_many(self, pairs, on_result=None, max_workers: int = 3) -> dict:
@@ -299,9 +348,8 @@ class MeaningChecker:
         results = {}
         todo = []
         for question, options in pairs:
-            key = cache_key(self.model, question, options)
-            if key in self.cache:
-                answer = self._answer_from(question, self.cache[key], from_cache=True)
+            answer, key = self._lookup(question, options)
+            if answer is not None:
                 results[question.name] = answer
                 if on_result is not None:
                     on_result(question, answer)
@@ -360,6 +408,7 @@ class MeaningChecker:
             parsed.get("example_household", ""),
             raw,
             from_cache,
+            example_answers=parsed.get("example_answers", {}),
         )
 
     def _default_client(self, model):

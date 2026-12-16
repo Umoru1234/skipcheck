@@ -31,7 +31,14 @@ def seeded_answers(form):
             for language in form.languages
         }
         answers[question.name] = Answer(
-            question.name, "SAME MEANING", readings, "", raw="", from_cache=True
+            question.name,
+            "SAME MEANING",
+            readings,
+            "",
+            raw="",
+            from_cache=True,
+            # seeded so the page never needs to ask Gemini for them
+            example_answers={language: "yes" for language in form.languages},
         )
     return answers
 

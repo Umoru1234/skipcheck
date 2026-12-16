@@ -36,6 +36,13 @@ _COMPLEMENT = {"all": "none", "some": "some", "none": "all"}
 # Tried in this order; the first state where the languages disagree wins.
 _STATE_ORDER = ["some", "all", "none", "true", "false"]
 
+# What a MEANING CHANGED question says when no test SkipCheck can run shows
+# the difference.
+UNTESTABLE_NOTE = (
+    "The meaning changed in a way SkipCheck can't test automatically yet. "
+    "Please check this one by hand."
+)
+
 
 @dataclass
 class Household:
@@ -206,12 +213,38 @@ def _build_household(form, rules, question, answer):
     return None, "the readings never give different answers in a state of facts this module can build"
 
 
-def simulate(form, review, answers, only=None) -> list[Finding]:
+def _household_from_example(form, rules, question, answer, example_answers):
+    """Run the AI's own example household through the real skip rules.
+
+    Returns None when a language's answer is missing or the answers agree
+    across languages; those cases are never guessed at.
+    """
+    codes = {}
+    for language in form.languages:
+        code = (example_answers or {}).get(language)
+        if code not in ("yes", "no"):
+            return None
+        codes[language] = code
+    if len(set(codes.values())) < 2:
+        return None
+
+    asked = _follow_ups(form, rules, question.name, codes)
+    description = answer.example_household or "the AI's example household"
+    description = description.split(". ")[0].rstrip(".")
+    description = description[0].upper() + description[1:]
+    return Household("example", description, answer.example_household, codes, asked)
+
+
+def simulate(form, review, answers, only=None, example_resolver=None) -> list[Finding]:
     """Simulate every reviewed yes/no question on the form.
 
     "review" holds the person's confirmed decisions; "answers" maps a
     question name to its saved meaning-check Answer.  "only" limits the
     simulation to those question names; the rest are left out entirely.
+
+    "example_resolver(question)" may return the AI example household's
+    answers per language; they are used when the usual states of facts
+    cannot tell the languages apart, e.g. when only the time frame moved.
     """
     rules = _rules_by_dependent(form)
     findings: list[Finding] = []
@@ -259,19 +292,20 @@ def simulate(form, review, answers, only=None) -> list[Finding]:
 
         answer = answers.get(question.name)
         if answer is None:
-            findings.append(
-                Finding(
-                    question.name,
-                    confirmed,
-                    "unclear",
-                    note="no saved reading to build a household from",
-                )
-            )
+            findings.append(Finding(question.name, confirmed, "unclear", note=UNTESTABLE_NOTE))
             continue
 
-        household, problem = _build_household(form, rules, question, answer)
+        household = None
+        readings = answer.readings or {}
+        if all(language in readings for language in form.languages):
+            household, _reason = _build_household(form, rules, question, answer)
+        if household is None and example_resolver is not None:
+            example_answers = example_resolver(question) or {}
+            household = _household_from_example(
+                form, rules, question, answer, example_answers
+            )
         if household is None:
-            findings.append(Finding(question.name, confirmed, "unclear", note=problem))
+            findings.append(Finding(question.name, confirmed, "unclear", note=UNTESTABLE_NOTE))
             continue
 
         patterns = {tuple(asked) for asked in household.asked.values()}

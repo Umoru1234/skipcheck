@@ -251,7 +251,25 @@ checked = {
     for question in form.yes_no_questions
     if question.name not in controlling_names or question.name in ticked
 }
-findings = simulate(form, review, answers, only=checked)
+def example_resolver(question):
+    """The example household's answers; if an older saved answer has none,
+    ask Gemini again for this one question only."""
+    answer = answers.get(question.name)
+    if answer is None:
+        return None
+    if not answer.example_answers:
+        options = form.choice_lists.get(question.choice_list, {})
+        try:
+            answer = MeaningChecker(CACHE).check(question, options, use_legacy=False)
+        except RuntimeError:
+            return None
+        answers[question.name] = answer
+    return answer.example_answers or None
+
+
+findings = simulate(
+    form, review, answers, only=checked, example_resolver=example_resolver
+)
 breakdown = results_breakdown(
     findings, simulate_label_flips(form, only=checked)
 )
@@ -305,7 +323,7 @@ if breakdown["other"] or label_notes:
             if finding.kind == "unreviewed":
                 st.markdown(f"- {finding.question}: not reviewed yet.")
             elif finding.kind == "unclear":
-                st.markdown(f"- {finding.question}: could not simulate: {finding.note}")
+                st.markdown(f"- {finding.question}: {finding.note}")
             elif finding.note:
                 st.markdown(f"- {finding.question}: {finding.note}")
         for note in label_notes:

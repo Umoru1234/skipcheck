@@ -23,4 +23,5 @@
 - First meaning check on a new form took about 2 minutes for 8 questions.
 - Page improvements: meaning check asks up to 3 questions at once and waits/retries on 429; "Agree with all" button; unreviewed-count line under the total; flip sentences use the AI's own example household.
 - Bug found by hand and fixed: pressing "Agree with all" crashed with NameError (review was loaded after the button); now loaded first, and a Streamlit AppTest runs the page, presses the button, and checks every pending question is agreed.
-- Tests: 84 pass, no Gemini calls.
+- Found by hand: a time-frame flip was missed; fixed. The meaning check now also returns the example household's answers per language; when the usual simulation finds no difference, those answers run through the real skip rules and count as a problem. Old cache entries keep working — only a question that needs example answers is asked again. Untestable changes now say "The meaning changed in a way SkipCheck can't test automatically yet. Please check this one by hand."
+- Tests: 92 pass, no Gemini calls.

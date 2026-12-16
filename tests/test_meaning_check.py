@@ -13,6 +13,7 @@ from skipcheck.form_reader import Question
 from skipcheck.meaning_check import (
     GEMINI_MODEL,
     INSTRUCTION,
+    LEGACY_JSON_SHAPE,
     GeminiClient,
     MeaningChecker,
     build_prompt,
@@ -272,3 +273,65 @@ def test_rate_limit_waits_and_retries_instead_of_failing(monkeypatch):
     client = GeminiClient(GEMINI_MODEL, "not-a-real-key")
     assert client.ask("hello", wait_seconds=0) == "fine"
     assert calls["n"] == 2
+
+
+# --- the example household's answers -------------------------------------------
+
+def test_example_answers_are_read_as_structured_data():
+    reply = json.loads(example("all_children_online"))
+    reply["example_answers"] = {"English (en)": "No", "fr": "yes"}
+    parsed = parse_answer(json.dumps(reply), LANGUAGES)
+    assert parsed["example_answers"] == {"English (en)": "no", "French (fr)": "yes"}
+
+
+def test_example_answers_that_are_not_yes_or_no_are_dropped():
+    reply = json.loads(example("missed_meal"))
+    reply["example_answers"] = {"English (en)": "maybe", "fr": "perhaps"}
+    parsed = parse_answer(json.dumps(reply), LANGUAGES)
+    assert parsed["example_answers"] == {}
+    assert parsed["verdict"] == "SAME MEANING"
+
+
+def test_checker_carries_example_answers(tmp_path):
+    reply = json.loads(example("all_children_online"))
+    reply["example_answers"] = {"English (en)": "no", "French (fr)": "yes"}
+    shared = {"reply": json.dumps(reply)}
+    checker = MeaningChecker(
+        tmp_path / "cache.json", make_client=fake_client_factory(shared)
+    )
+    answer = checker.check(make_question(), {})
+    assert answer.example_answers == {"English (en)": "no", "French (fr)": "yes"}
+
+
+def test_old_cache_entries_keep_working_and_reask_one_question_only(tmp_path):
+    cache_file = tmp_path / "cache.json"
+    question = make_question()
+    legacy_key = cache_key(GEMINI_MODEL, question, {}, shape=LEGACY_JSON_SHAPE)
+    cache_file.write_text(
+        json.dumps({legacy_key: example("missed_meal")}), encoding="utf-8"
+    )
+    shared = {
+        "reply": json.dumps(
+            {
+                **json.loads(example("missed_meal")),
+                "example_answers": {"English (en)": "yes", "French (fr)": "yes"},
+            }
+        )
+    }
+
+    checker = MeaningChecker(cache_file, make_client=fake_client_factory(shared))
+    old = checker.check(question, {})
+    assert old.from_cache is True
+    assert "client" not in shared  # the old entry was reused: no client made
+    assert old.example_answers == {}  # but it has no example answers
+
+    fresh = checker.check(question, {}, use_legacy=False)
+    assert fresh.from_cache is False
+    assert shared["client"].calls == 1  # asked again for this question only
+    assert fresh.example_answers == {"English (en)": "yes", "French (fr)": "yes"}
+
+    again = MeaningChecker(cache_file, make_client=fake_client_factory(shared)).check(
+        question, {}
+    )
+    assert again.from_cache is True  # the fresh answer is now the saved one
+    assert shared["client"].calls == 1

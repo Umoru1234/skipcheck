@@ -140,7 +140,7 @@ def report_lines(form, findings) -> list[str]:
             )
             lines.append("")
         elif finding.kind == "unclear":
-            lines.append(f"{finding.question} - could not simulate: {finding.note}")
+            lines.append(f"{finding.question} - {finding.note}")
             lines.append("")
         elif finding.kind == "unreviewed":
             lines.append(
@@ -173,7 +173,23 @@ def main(argv):
             print(f"Stopped at {question.name}: {error}")
             return 1
 
-    for line in report_lines(form, simulate(form, review, answers)):
+    def example_resolver(question):
+        """The example household's answers, asking Gemini again for this one
+        question only when an older saved answer has none."""
+        answer = answers.get(question.name)
+        if answer is None:
+            return None
+        if not answer.example_answers:
+            options = form.choice_lists.get(question.choice_list, {})
+            try:
+                answer = checker.check(question, options, use_legacy=False)
+            except RuntimeError:
+                return None
+            answers[question.name] = answer
+        return answer.example_answers or None
+
+    findings = simulate(form, review, answers, example_resolver=example_resolver)
+    for line in report_lines(form, findings):
         print(line)
 
     _, notes = check_labels(form)

@@ -7,6 +7,7 @@ from skipcheck.form_reader import read_form
 from skipcheck.meaning_check import Answer
 from skipcheck.review import ReviewFile
 from skipcheck.simulation import (
+    UNTESTABLE_NOTE,
     Finding,
     answer_for_state,
     problem_total,
@@ -31,8 +32,16 @@ def reading(quantity, polarity, who="the group", what="the thing"):
     }
 
 
-def make_answer(name, verdict, readings, example=""):
-    return Answer(name, verdict, readings, example, raw="", from_cache=True)
+def make_answer(name, verdict, readings, example="", example_answers=None):
+    return Answer(
+        name,
+        verdict,
+        readings,
+        example,
+        raw="",
+        from_cache=True,
+        example_answers=example_answers or {},
+    )
 
 
 def make_form(tmp_path):
@@ -325,6 +334,106 @@ def test_flip_sentence_falls_back_when_there_is_no_example(tmp_path):
         'A household where the honest answer to "Is the head working?" is Yes '
         "is asked f_pol in French (fr) but skips it in English (en)."
     ]
+
+
+# --- a time-frame flip, caught through the example household -------------------
+
+def make_timeframe_form(tmp_path):
+    """A made-up form where only the time frame differs between languages."""
+    form = tmp_path / "timeframe.xlsx"
+    workbook = Workbook()
+    survey = workbook.active
+    survey.title = "survey"
+    survey.append(["type", "name", f"label::{EN}", f"label::{FR}", "relevant"])
+    survey.append(
+        [
+            "select_one yes_no",
+            "sold_produce",
+            "In the last 7 days, did your household sell any farm produce?",
+            "Récemment, votre ménage a-t-il vendu des produits de la ferme ?",
+            "",
+        ]
+    )
+    survey.append(
+        [
+            "text",
+            "sale_place",
+            "Where did you sell it?",
+            "Où l'avez-vous vendue ?",
+            "${sold_produce} = 'yes'",
+        ]
+    )
+    choices = workbook.create_sheet("choices")
+    choices.append(["list_name", "name", f"label::{EN}", f"label::{FR}"])
+    choices.append(["yes_no", "yes", "Yes", "Oui"])
+    choices.append(["yes_no", "no", "No", "Non"])
+    workbook.save(form)
+    return read_form(form)
+
+
+def timeframe_setup(tmp_path, example_answers=None):
+    form = make_timeframe_form(tmp_path)
+    review = ReviewFile(tmp_path / "timeframe.review.json")
+    review.decide("sold_produce", "MEANING CHANGED", agreed=False, fingerprint_value="x")
+
+    english = reading("any", "positive", "your household", "sell farm produce")
+    english["time_frame"] = "the last 7 days"
+    french = reading("any", "positive", "votre ménage", "vendre des produits de la ferme")
+    french["time_frame"] = "récemment"
+    answer = make_answer(
+        "sold_produce",
+        "MEANING CHANGED",
+        {EN: english, FR: french},
+        example="A household that sold half its harvest two weeks ago.",
+        example_answers=example_answers,
+    )
+    return form, review, {"sold_produce": answer}
+
+
+def test_time_frame_flip_is_caught_through_the_example_household(tmp_path):
+    form, review, answers = timeframe_setup(
+        tmp_path, example_answers={EN: "no", FR: "yes"}
+    )
+    resolver = lambda question: answers[question.name].example_answers
+    findings = simulate(form, review, answers, example_resolver=resolver)
+
+    finding = findings[0]
+    assert finding.kind == "routing"
+    household = finding.households[0]
+    assert household.state == "example"
+    assert household.codes == {EN: "no", FR: "yes"}
+    assert household.asked == {EN: [], FR: ["sale_place"]}
+
+    question = {q.name: q for q in form.yes_no_questions}["sold_produce"]
+    assert routing_sentences(form, question, household) == [
+        "A household that sold half its harvest two weeks ago is asked "
+        "sale_place in French (fr) but skips it in English (en)."
+    ]
+
+
+def test_time_frame_flip_without_example_answers_asks_for_a_person(tmp_path):
+    form, review, answers = timeframe_setup(tmp_path)
+    findings = simulate(form, review, answers)  # no resolver: nothing to test with
+    assert findings[0].kind == "unclear"
+    assert findings[0].note == UNTESTABLE_NOTE
+    assert UNTESTABLE_NOTE.startswith("The meaning changed in a way")
+
+
+def test_example_answers_that_agree_are_not_a_routing_problem(tmp_path):
+    form, review, answers = timeframe_setup(
+        tmp_path, example_answers={EN: "yes", FR: "yes"}
+    )
+    resolver = lambda question: answers[question.name].example_answers
+    findings = simulate(form, review, answers, example_resolver=resolver)
+    assert findings[0].kind == "unclear"
+    assert findings[0].note == UNTESTABLE_NOTE
+
+
+def test_a_missing_language_in_the_example_answers_is_not_guessed(tmp_path):
+    form, review, answers = timeframe_setup(tmp_path, example_answers={EN: "no"})
+    resolver = lambda question: answers[question.name].example_answers
+    findings = simulate(form, review, answers, example_resolver=resolver)
+    assert findings[0].kind == "unclear"
 
 
 # --- plain words ---------------------------------------------------------------

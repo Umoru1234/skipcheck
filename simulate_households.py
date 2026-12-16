@@ -23,7 +23,7 @@ def _answer_word(form, question, language, code) -> str:
     return options.get(code, {}).get(language, code)
 
 
-def _routing_sentences(form, question, household) -> list[str]:
+def routing_sentences(form, question, household) -> list[str]:
     dependents: list[str] = []
     for dependency in form.dependencies:
         if dependency.question == question.name and dependency.dependent not in dependents:
@@ -42,7 +42,7 @@ def _routing_sentences(form, question, household) -> list[str]:
     return sentences
 
 
-def _label_routing_sentences(form, question, household) -> list[str]:
+def label_routing_sentences(form, question, household) -> list[str]:
     """Plain sentences about a label-flip household, in the readable languages."""
     dependents: list[str] = []
     for dependency in form.dependencies:
@@ -85,7 +85,7 @@ def label_report_lines(form, label_findings, notes) -> list[str]:
                 asked = household.asked.get(language, [])
                 got = f"asked {', '.join(asked)}" if asked else "skips every follow-up"
                 lines.append(f"    {language}: picks '{label}', stored as '{stored}', {got}")
-            for sentence in _label_routing_sentences(form, question, household):
+            for sentence in label_routing_sentences(form, question, household):
                 lines.append(f"    PROBLEM: {sentence}")
         if finding.note:
             lines.append(f"    note: {finding.note}")
@@ -118,7 +118,7 @@ def report_lines(form, findings) -> list[str]:
                     asked = household.asked[language]
                     got = f"asked {', '.join(asked)}" if asked else "skips every follow-up"
                     lines.append(f"  {language}: answers {word} (code '{code}'), {got}")
-                for sentence in _routing_sentences(form, question, household):
+                for sentence in routing_sentences(form, question, household):
                     lines.append(f"  PROBLEM: {sentence}")
             lines.append("")
         elif finding.kind == "same_routing":

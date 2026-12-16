@@ -1,0 +1,233 @@
+"""SkipCheck on one web page.
+
+Start it with:  streamlit run app.py
+
+All the thinking is done by the skipcheck package; this file only draws
+the page and passes clicks through to it.
+"""
+
+import hashlib
+import tempfile
+from pathlib import Path
+
+import streamlit as st
+
+from skipcheck.form_reader import read_form
+from skipcheck.label_check import check_labels, controlling_questions
+from skipcheck.meaning_check import MeaningChecker
+from skipcheck.review import ReviewFile, fingerprint, review_path
+from skipcheck.simulation import results_breakdown, simulate, simulate_label_flips
+from simulate_households import label_routing_sentences, routing_sentences
+
+CACHE = Path(__file__).resolve().parent / "gemini_cache.json"
+
+st.set_page_config(page_title="SkipCheck", page_icon="🔎", layout="wide")
+st.title("SkipCheck")
+st.caption(
+    "Checks a translated XLSForm survey for yes/no questions whose "
+    "translation changes which households are asked what."
+)
+
+# --- upload -------------------------------------------------------------------
+
+uploaded = st.file_uploader("Upload an XLSForm (.xlsx)", type=["xlsx"])
+
+if uploaded is not None:
+    content = uploaded.getvalue()
+    digest = hashlib.sha256(content).hexdigest()
+    if st.session_state.get("form_digest") != digest:
+        try:
+            folder = Path(tempfile.mkdtemp(prefix="skipcheck_"))
+            form_path = folder / uploaded.name
+            form_path.write_bytes(content)
+            st.session_state.form = read_form(form_path)
+            st.session_state.review = ReviewFile(review_path(form_path))
+            st.session_state.answers = {}
+            st.session_state.form_digest = digest
+        except Exception as error:  # a file that is not a usable XLSForm
+            st.session_state.pop("form", None)
+            st.error(f"That file could not be read as an XLSForm: {error}")
+
+form = st.session_state.get("form")
+if form is None:
+    st.info("Upload an XLSForm to begin.")
+    st.stop()
+
+# --- what is on the form ------------------------------------------------------
+
+st.header("Yes/no questions that control skip rules")
+st.write("Languages on this form: " + ", ".join(form.languages))
+
+reference = form.languages[0]
+rows = []
+for question in controlling_questions(form):
+    controls = []
+    for dependency in form.dependencies:
+        if dependency.question == question.name and dependency.dependent not in controls:
+            controls.append(dependency.dependent)
+    rows.append(
+        {
+            "Question": question.name,
+            f"Question ({reference})": question.labels.get(reference, ""),
+            "Controls": ", ".join(controls),
+        }
+    )
+st.table(rows)
+
+# --- meaning check ------------------------------------------------------------
+
+st.header("Meaning check")
+st.caption(
+    "Saved Gemini answers are reused, so questions already checked cost nothing; "
+    "only new or edited questions are sent to Gemini."
+)
+
+if st.button("Run meaning check", type="primary"):
+    checker = MeaningChecker(CACHE)
+    answers = st.session_state.answers
+    questions = form.yes_no_questions
+    progress = st.progress(0.0, text="Starting…")
+    try:
+        for index, question in enumerate(questions, start=1):
+            progress.progress(
+                (index - 1) / len(questions),
+                text=f"Checking {question.name} ({index} of {len(questions)})…",
+            )
+            options = form.choice_lists.get(question.choice_list, {})
+            answers[question.name] = checker.check(question, options)
+        progress.progress(1.0, text="Meaning check finished.")
+    except RuntimeError as error:
+        progress.empty()
+        st.error(str(error))
+
+answers = st.session_state.answers
+if not answers:
+    st.stop()
+
+# --- review -------------------------------------------------------------------
+
+st.header("Review the AI's verdicts")
+st.caption(
+    "Agree with the AI, or set the verdict yourself. Decisions are saved next "
+    "to the form, so a later visit only asks about new or changed questions."
+)
+
+review = st.session_state.review
+for question in form.yes_no_questions:
+    answer = answers.get(question.name)
+    if answer is None:
+        continue
+    options = form.choice_lists.get(question.choice_list, {})
+    mark = fingerprint(question.labels, options, answer.verdict)
+    decision = review.get(question.name)
+    pending = review.is_pending(question.name, mark)
+    status = "needs your review" if pending else decision.verdict
+
+    with st.expander(f"{question.name} — {status}", expanded=pending):
+        st.markdown(f"**AI verdict: {answer.verdict}**")
+        for language, reading in answer.readings.items():
+            st.markdown(
+                f"**{language}:** {reading['who']} · {reading['what']} · "
+                f"quantity: {reading['quantity']} · polarity: {reading['polarity']} · "
+                f"time frame: {reading['time_frame']}"
+            )
+            words = "; ".join(
+                f"{field}='{value}'"
+                for field, value in reading["deciding_words"].items()
+                if value
+            )
+            if words:
+                st.caption(f"quoted words: {words}")
+        if not answer.readings:
+            st.caption(answer.note)
+        if answer.example_household:
+            st.caption(f"AI's example household: {answer.example_household}")
+
+        if decision is not None:
+            how = "you agreed" if decision.agreed else "you changed it"
+            note = f" — note: {decision.note}" if decision.note else ""
+            st.success(f"Your decision: {decision.verdict} ({how}){note}")
+
+        note_key = f"note-{question.name}"
+        st.text_input("Optional short note", key=note_key)
+
+        columns = st.columns(4)
+        choices = [
+            ("Agree", answer.verdict, True),
+            ("Same meaning", "SAME MEANING", False),
+            ("Meaning changed", "MEANING CHANGED", False),
+            ("Needs a person", "NEEDS A PERSON TO DECIDE", False),
+        ]
+        for column, (label, verdict, agreed) in zip(columns, choices):
+            if column.button(label, key=f"{label}-{question.name}"):
+                review.decide(
+                    question.name,
+                    verdict,
+                    st.session_state.get(note_key, ""),
+                    agreed,
+                    mark,
+                )
+                review.save()
+                st.rerun()
+
+# --- results ------------------------------------------------------------------
+
+st.header("Results")
+breakdown = results_breakdown(
+    simulate(form, review, answers), simulate_label_flips(form)
+)
+_, label_notes = check_labels(form)
+questions = {question.name: question for question in form.yes_no_questions}
+
+total = (
+    len(breakdown["meaning_flips"])
+    + len(breakdown["label_problems"])
+    + len(breakdown["nobody_skipped"])
+)
+st.subheader(f"{total} problems found")
+st.caption(
+    "Counts meaning flips, Yes/No answer label problems, and meaning changes "
+    "with nobody skipped. Questions that need a person are listed separately."
+)
+
+if breakdown["meaning_flips"]:
+    st.markdown("#### A household loses a follow-up question (meaning flipped)")
+    for finding in breakdown["meaning_flips"]:
+        question = questions[finding.question]
+        for household in finding.households:
+            for sentence in routing_sentences(form, question, household):
+                st.markdown(f"- {sentence}")
+
+if breakdown["label_problems"]:
+    st.markdown("#### A household loses a follow-up question (Yes/No labels on wrong codes)")
+    for finding in breakdown["label_problems"]:
+        question = questions[finding.question]
+        for household in finding.households:
+            for sentence in label_routing_sentences(form, question, household):
+                st.markdown(f"- {sentence}")
+
+if breakdown["nobody_skipped"]:
+    st.markdown("#### Meaning changed, nobody skipped")
+    for finding in breakdown["nobody_skipped"]:
+        st.markdown(f"- {finding.question}: meaning changed, nobody skipped.")
+
+if breakdown["needs_person"]:
+    st.markdown("#### Needs a person to decide")
+    for finding in breakdown["needs_person"]:
+        st.markdown(
+            f"- {finding.question}: needs a person to decide first; no simulation."
+        )
+
+if breakdown["other"] or label_notes:
+    with st.expander("Other notes"):
+        for finding in breakdown["other"]:
+            if finding.kind == "unreviewed":
+                st.markdown(f"- {finding.question}: not reviewed yet.")
+            elif finding.kind == "unclear":
+                st.markdown(f"- {finding.question}: could not simulate: {finding.note}")
+            elif finding.note:
+                st.markdown(f"- {finding.question}: {finding.note}")
+        for note in label_notes:
+            st.markdown(
+                f"- can't tell — {note.list_name} ({note.language}): {note.reason}"
+            )

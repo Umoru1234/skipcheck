@@ -59,6 +59,25 @@ class Finding:
     note: str = ""
 
 
+def results_breakdown(findings, label_findings) -> dict:
+    """Group findings the way the results screen shows them, worst first.
+
+    The problem total counts meaning flips, label problems and "nobody
+    skipped"; questions that need a person are listed but counted apart.
+    """
+    return {
+        "meaning_flips": [f for f in findings if f.kind == "routing"],
+        "label_problems": [f for f in label_findings if f.kind == "label_routing"],
+        "nobody_skipped": [f for f in findings if f.kind == "no_skip"],
+        "needs_person": [f for f in findings if f.kind == "needs_person"],
+        "other": [
+            f
+            for f in list(findings) + list(label_findings)
+            if f.kind in ("unclear", "unreviewed", "same_routing", "label_same_routing")
+        ],
+    }
+
+
 def answer_for_state(state, reading):
     """The answer ('yes'/'no') a reading gives in a state of facts, or None.
 
@@ -81,17 +100,18 @@ def answer_for_state(state, reading):
     return _POSITIVE[effective][quantity]
 
 
-def _describe_state(state, reading) -> str:
-    who, what = reading["who"], reading["what"]
+def _describe_state(state, question, reference_language) -> str:
+    """A sentence about a household, written from the question's own words."""
+    label = question.labels.get(reference_language, question.name)
     if state == "some":
-        return f"A household where only some of them ({who}) {what}."
+        return f'A household where some would answer Yes to "{label}" and others No.'
     if state == "all":
-        return f"A household where all of them ({who}) {what}."
+        return f'A household where everyone would answer Yes to "{label}".'
     if state == "none":
-        return f"A household where none of them ({who}) {what}."
+        return f'A household where everyone would answer No to "{label}".'
     if state == "true":
-        return f"A household where this is true: {what} ({who})."
-    return f"A household where this is not true: {what} ({who})."
+        return f'A household where the honest answer to "{label}" is Yes.'
+    return f'A household where the honest answer to "{label}" is No.'
 
 
 def _rules_by_dependent(form) -> dict[str, list[tuple[str, str]]]:
@@ -153,11 +173,10 @@ def _build_household(form, rules, question, answer):
         else:
             if len(set(answers.values())) > 1:
                 asked = _follow_ups(form, rules, question.name, answers)
-                reference = readings[form.languages[0]]
                 return (
                     Household(
                         state,
-                        _describe_state(state, reference),
+                        _describe_state(state, question, form.languages[0]),
                         answer.example_household,
                         answers,
                         asked,

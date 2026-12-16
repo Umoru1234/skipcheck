@@ -7,7 +7,7 @@ from simulate_households import report_lines
 from skipcheck.form_reader import read_form
 from skipcheck.meaning_check import Answer
 from skipcheck.review import ReviewFile
-from skipcheck.simulation import answer_for_state, simulate
+from skipcheck.simulation import answer_for_state, results_breakdown, simulate
 
 EN, FR = "English (en)", "French (fr)"
 
@@ -215,6 +215,32 @@ def test_readings_that_never_differ_are_not_guessed(tmp_path):
     finding = findings_by_name(form, review, answers)["q_odd"]
     assert finding.kind == "unclear"
     assert finding.households == []
+
+
+def test_household_description_reads_like_a_person(tmp_path):
+    form, review, answers = setup(tmp_path)
+    household = findings_by_name(form, review, answers)["q_any"].households[0]
+    assert household.description == (
+        'A household where some would answer Yes to '
+        '"Can every child get online?" and others No.'
+    )
+    household = findings_by_name(form, review, answers)["q_pol"].households[0]
+    assert household.description == (
+        'A household where the honest answer to "Is the head working?" is Yes.'
+    )
+
+
+# --- grouping for the results screen ------------------------------------------
+
+def test_results_breakdown_groups_and_orders_the_problems(tmp_path):
+    form, review, answers = setup(tmp_path)
+    findings = simulate(form, review, answers)
+    breakdown = results_breakdown(findings, [])
+
+    assert [f.question for f in breakdown["meaning_flips"]] == ["q_any", "q_pol", "gate_working"]
+    assert [f.question for f in breakdown["nobody_skipped"]] == ["q_radio"]
+    assert [f.question for f in breakdown["needs_person"]] == ["q_cash"]
+    assert {f.question for f in breakdown["other"]} == {"q_odd"}
 
 
 # --- plain words ---------------------------------------------------------------

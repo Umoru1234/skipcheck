@@ -246,7 +246,7 @@ def test_upload_box_html_stacks_icon_title_sub_and_button():
 
 def test_whole_upload_box_is_the_drop_area():
     css = page_css("light")
-    assert '.st-key-upload-card [data-testid="stFileUploader"]' in css
+    assert '.st-key-upload-card .st-key-form-upload [data-testid="stFileUploader"]' in css
     assert "position: absolute; inset: 0" in css
     assert "opacity: 0" in css  # Streamlit's own widget look is hidden
     assert ".sc-dragover" in css and "border-color:" in css  # glows on drag/hover
@@ -324,3 +324,20 @@ def test_faq_cards_have_shadow_rounded_corners_and_accent_hover():
     assert "border-left: 3px solid" in block
     hover = css.split('.st-key-faq-section [data-testid="stExpander"] details:hover {')[1].split("}")[0]
     assert "border-left-color" in hover and "background:" in hover
+
+
+def test_whole_upload_box_is_covered_by_the_invisible_file_uploader():
+    """Regression: the overlay must sit on the uploader's keyed wrapper
+    (which stretches over the card), not on the inner uploader that has no
+    height of its own — otherwise clicks and drops never reach it."""
+    css = page_css("light")
+    wrapper = css.split(".st-key-upload-card .st-key-form-upload {")[1].split("}")[0]
+    assert "position: absolute" in wrapper and "inset: 0" in wrapper
+    assert "z-index: 5" in wrapper and "opacity: 0" in wrapper
+    inner = css.split('.st-key-upload-card .st-key-form-upload [data-testid="stFileUploader"] {')[1].split("}")[0]
+    assert "width: 100%" in inner and "height: 100%" in inner
+    dropzone = css.split('.st-key-upload-card [data-testid="stFileUploaderDropzone"] {')[1].split("}")[0]
+    assert "width: 100%" in dropzone and "height: 100%" in dropzone
+    button = css.split('.st-key-upload-card [data-testid="stFileUploaderDropzone"] button {')[1].split("}")[0]
+    assert "position: absolute" in button and "inset: 0" in button
+    assert "width: 100%" in button and "height: 100%" in button

@@ -282,16 +282,24 @@ div[data-testid="stExpander"] details {{
   border-color: {p['accent']}; transform: translateY(-2px);
   box-shadow: 0 0 0 6px {p['accent_soft']}, 0 16px 38px {p['shadow_strong']};
 }}
-.st-key-upload-card [data-testid="stFileUploader"] {{
-  position: absolute; inset: 0; z-index: 5; opacity: 0; margin: 0; padding: 0;
+/* The file uploader's own wrapper (keyed "form-upload") is stretched over the
+   whole box, invisibly: clicking anywhere opens the chooser and dropping
+   anywhere lands on Streamlit's drop zone. */
+.st-key-upload-card .st-key-form-upload {{
+  position: absolute; inset: 0; z-index: 5; opacity: 0;
+  width: auto !important; height: auto !important;
 }}
-.st-key-upload-card [data-testid="stFileUploader"] > div,
+.st-key-upload-card .st-key-form-upload [data-testid="stFileUploader"] {{
+  width: 100%; height: 100%; margin: 0; padding: 0;
+}}
+.st-key-upload-card .st-key-form-upload [data-testid="stWidgetLabel"] {{ display: none; }}
 .st-key-upload-card [data-testid="stFileUploaderDropzone"] {{
-  width: 100%; height: 100%; padding: 0; margin: 0; background: transparent;
-  border: none; min-height: 100%;
+  width: 100%; height: 100%; min-height: 100%; padding: 0; margin: 0;
+  background: transparent; border: none; position: relative;
 }}
 .st-key-upload-card [data-testid="stFileUploaderDropzone"] button {{
-  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer;
+  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0;
+  cursor: pointer; opacity: 0;
 }}
 .st-key-upload-card [data-testid="stFileUploaderDropzoneInstructions"] {{ display: none; }}
 .sc-drop-icon {{

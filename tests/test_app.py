@@ -731,7 +731,7 @@ def test_upload_step_drop_box_then_file_and_number_cards(tmp_path):
     assert next(b for b in fresh.button if b.label == "Try the sample form")
     assert len(fresh.get("file_uploader")) == 1  # the real file input is there
     style = next(m.value for m in fresh.markdown if m.value.startswith("<style>"))
-    assert '.st-key-upload-card [data-testid="stFileUploader"]' in style
+    assert '.st-key-upload-card .st-key-form-upload [data-testid="stFileUploader"]' in style
     assert "opacity: 0" in style
 
     at, _form = make_page(tmp_path, step=1)
@@ -1028,3 +1028,17 @@ def test_faq_expand_all_and_collapse_all(tmp_path):
     assert not at.exception
     faq = [e for e in at.expander if e.label in faq_questions]
     assert len(faq) == 8 and all(not e.proto.expanded for e in faq)
+
+
+def test_upload_box_uses_the_stretched_file_uploader_wrapper():
+    at = AppTest.from_file(str(APP), default_timeout=30)
+    at.run()
+    assert not at.exception
+    uploaders = at.get("file_uploader")
+    assert len(uploaders) == 1
+    assert uploaders[0].key == "form-upload"  # the wrapper the CSS stretches
+    style = next(m.value for m in at.markdown if m.value.startswith("<style>"))
+    assert ".st-key-upload-card .st-key-form-upload" in style
+    assert "opacity: 0" in style
+    # the sample button is outside the box and still there
+    assert next(b for b in at.button if b.label == "Try the sample form")

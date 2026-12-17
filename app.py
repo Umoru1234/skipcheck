@@ -10,6 +10,7 @@ uploaded form.
 """
 
 import hashlib
+import html
 import tempfile
 import time
 from pathlib import Path
@@ -40,6 +41,7 @@ from skipcheck.page_style import (
     readings_table_html,
     summary_line_html,
     top_bar_html,
+    verdict_words,
     upload_box_html,
     verdict_badge,
 )
@@ -468,21 +470,36 @@ if step == 2:
                     pending = review.is_pending(question.name, mark)
                     status = "needs your review" if pending else decision.verdict
                     with st.expander(f"{question.name} — {status}", expanded=False):
+                        ai_badge = verdict_badge(answer.verdict, prefix="AI said: ")
+                        if decision is not None:
+                            you_badge = verdict_badge(decision.verdict, prefix="You said: ")
+                        else:
+                            you_badge = (
+                                '<span class="sc-badge sc-badge-unknown">'
+                                "You said: not decided yet</span>"
+                            )
                         st.markdown(
                             '<div class="sc-review-head">'
                             f'<span class="sc-qname">{question.name}</span>'
-                            f"{verdict_badge(answer.verdict)}"
+                            f"{ai_badge}{you_badge}"
                             "</div>",
                             unsafe_allow_html=True,
                         )
                         if not answer.readings:
                             st.caption(answer.note)
                         if answer.example_household:
-                            st.caption(f"AI's example household: {answer.example_household}")
+                            st.markdown(
+                                '<div class="sc-note">AI&#x27;s example household: '
+                                f"{html.escape(answer.example_household)}</div>",
+                                unsafe_allow_html=True,
+                            )
                         if decision is not None:
                             how = "you agreed" if decision.agreed else "you changed it"
                             note = f" — note: {decision.note}" if decision.note else ""
-                            st.success(f"Your decision: {decision.verdict} ({how}){note}")
+                            st.success(
+                                f"Your decision: {verdict_words(decision.verdict)} "
+                                f"({how}){note}"
+                            )
                         note_key = f"note-{question.name}"
                         st.text_input("Optional short note", key=note_key)
                         columns = st.columns(4)

@@ -323,7 +323,9 @@ def test_faq_cards_have_shadow_rounded_corners_and_accent_hover():
     assert "box-shadow" in block and "border-radius" in block
     assert "border-left: 3px solid" in block
     hover = css.split('.st-key-faq-section [data-testid="stExpander"] details:hover {')[1].split("}")[0]
-    assert "border-left-color" in hover and "background:" in hover
+    assert "border-left-color" in hover
+    hover_bg = css.split('.st-key-faq-section [data-testid="stExpander"] details:hover,')[1].split("}")[0]
+    assert "background:" in hover_bg
 
 
 def test_whole_upload_box_is_covered_by_the_invisible_file_uploader():
@@ -341,3 +343,47 @@ def test_whole_upload_box_is_covered_by_the_invisible_file_uploader():
     button = css.split('.st-key-upload-card [data-testid="stFileUploaderDropzone"] button {')[1].split("}")[0]
     assert "position: absolute" in button and "inset: 0" in button
     assert "width: 100%" in button and "height: 100%" in button
+
+
+def test_verdict_badges_say_who_said_it():
+    from skipcheck.page_style import verdict_badge, verdict_words
+
+    assert verdict_badge("MEANING CHANGED", prefix="AI said: ") == (
+        '<span class="sc-badge sc-badge-flipped">AI said: Meaning changed</span>'
+    )
+    assert "You said: Same meaning" in verdict_badge("SAME MEANING", prefix="You said: ")
+    assert verdict_words("NEEDS A PERSON TO DECIDE") == "Needs a person"
+
+
+def test_expanders_alerts_and_notes_use_our_colours_in_both_themes():
+    for theme in ("light", "dark"):
+        css = page_css(theme)
+        summary = css.split('.stApp div[data-testid="stExpander"] details > summary,')[1].split("}")[0]
+        assert "background:" in summary and "color:" in summary and "!important" in summary
+        assert 'details[open] > summary' in css
+        assert '[data-testid="stAlertContentSuccess"]' in css
+        assert '[data-testid="stAlertContentError"]' in css
+        assert "color: inherit !important" in css
+        assert ".sc-note" in css
+    light = page_css("light")
+    assert "#dcfce7" in light.split('[data-testid="stAlertContentSuccess"]')[1].split("}")[0]
+    assert "#15803d" in light.split('[data-testid="stAlertContentSuccess"]')[1].split("}")[0]
+    assert "#4b5563" in light.split(".sc-note")[1].split("}")[0]
+    dark = page_css("dark")
+    assert "#86efac" in dark.split('[data-testid="stAlertContentSuccess"]')[1].split("}")[0]
+    assert "#cbd5e1" in dark.split(".sc-note")[1].split("}")[0]
+
+
+def test_primary_button_and_pill_icons_have_readable_contrast():
+    for theme in ("light", "dark"):
+        css = page_css(theme)
+        primary = css.split('div.stButton > button[kind="primary"] {')[1].split("}")[0]
+        assert "color:" in primary and "!important" in primary
+        done_icon = css.split(".sc-pill-done .sc-pill-icon {")[1].split("}")[0]
+        assert "background: transparent" in done_icon
+        next_icon = css.split(".sc-pill-next .sc-pill-icon {")[1].split("}")[0]
+        assert "background: transparent" in next_icon
+        quote = css.split(".sc-quote {")[1].split("}")[0]
+        assert "color:" in quote
+        table_th = css.split(".sc-table th {")[1].split("}")[0]
+        assert "color:" in table_th

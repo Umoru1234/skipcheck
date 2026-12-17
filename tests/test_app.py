@@ -1042,3 +1042,29 @@ def test_upload_box_uses_the_stretched_file_uploader_wrapper():
     assert "opacity: 0" in style
     # the sample button is outside the box and still there
     assert next(b for b in at.button if b.label == "Try the sample form")
+
+
+def test_change_a_verdict_labels_ai_and_user_badges_and_readable_note(tmp_path):
+    at, _form = make_page(tmp_path, step=2)
+    answers = at.session_state["answers"]
+    answers["all_children_online"].example_household = "Two children, one online."
+    at.session_state["review"].decide(
+        "all_children_online", "MEANING CHANGED", agreed=False, fingerprint_value="x"
+    )
+    at.run()
+    assert not at.exception
+    next(tg for tg in at.toggle if tg.label == "Change a verdict").set_value(True)
+    at.run()
+    assert not at.exception
+    text = "\n".join(page_text(at))
+    # the AI's verdict and the user's own decision are labelled separately
+    assert "AI said: Same meaning" in text
+    assert "You said: Meaning changed" in text
+    assert "You said: not decided yet" in text  # an undecided question
+    # the example household is a readable note, not a pale caption
+    assert 'class="sc-note">AI&#x27;s example household: Two children, one online.<' in text
+    assert not any("example household" in c.value for c in at.caption)
+    # the decision box uses plain words
+    assert any(
+        "Your decision: Meaning changed (you changed it)" in s.value for s in at.success
+    )

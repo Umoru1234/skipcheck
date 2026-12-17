@@ -16,7 +16,7 @@ PALETTES = {
         "topbar_bg": "#ffffff",
         "panel_bg": "#ffffff",
         "text": "#111827",
-        "muted": "#6b7280",
+        "muted": "#5b6472",
         "border": "#e5e7eb",
         "accent": "#2563eb",
         "accent_text": "#ffffff",
@@ -26,7 +26,7 @@ PALETTES = {
         "card_border": "#e5e7ee",
         "table_head_bg": "#f3f5f9",
         "locked_bg": "#eef0f4",
-        "locked_text": "#6b7280",
+        "locked_text": "#5b6472",
         "locked_border": "#e2e5eb",
         "done_bg": "#dcfce7",
         "done_text": "#15803d",
@@ -58,10 +58,11 @@ PALETTES = {
         "confirmed_border": "#86efac",
         "row_flipped_bg": "#fff1f2",
         "row_flipped_border": "#f87171",
-        "xlsx_bg": "#16a34a",
+        "xlsx_bg": "#15803d",
         "xlsx_text": "#ffffff",
         "shadow": "rgba(15, 23, 42, 0.07)",
         "shadow_strong": "rgba(15, 23, 42, 0.13)",
+        "note": "#4b5563",
         "grad_a": "#eaf2ff",
         "grad_b": "#fdf0f7",
         "pill_from": "#3b82f6",
@@ -115,10 +116,11 @@ PALETTES = {
         "confirmed_border": "rgba(74, 222, 128, 0.45)",
         "row_flipped_bg": "rgba(248, 113, 113, 0.10)",
         "row_flipped_border": "rgba(248, 113, 113, 0.6)",
-        "xlsx_bg": "#16a34a",
+        "xlsx_bg": "#15803d",
         "xlsx_text": "#ffffff",
         "shadow": "rgba(0, 0, 0, 0.35)",
         "shadow_strong": "rgba(0, 0, 0, 0.5)",
+        "note": "#cbd5e1",
         "grad_a": "#101b36",
         "grad_b": "#1a1030",
         "pill_from": "#60a5fa",
@@ -167,7 +169,48 @@ h1, h2, h3, h4 {{ letter-spacing: -0.02em; color: {p['text']}; }}
 .stApp [data-testid="stMarkdownContainer"], .stApp [data-testid="stExpander"] summary,
 .stApp [data-testid="stExpander"] p {{ color: {p['text']}; }}
 .stApp [data-testid="stCaptionContainer"] p, .stApp [data-testid="stCaptionContainer"] {{
-  color: {p['muted']};
+  color: {p['note']};
+}}
+.stApp input::placeholder, .stApp textarea::placeholder {{ color: {p['muted']}; }}
+.stApp [data-testid="stTable"] table {{ background: {p['card_bg']}; color: {p['text']}; }}
+.stApp [data-testid="stTable"] th {{ background: {p['table_head_bg']}; color: {p['text']}; border-color: {p['card_border']}; }}
+.stApp [data-testid="stTable"] td {{ color: {p['text']}; border-color: {p['card_border']}; }}
+.stApp [data-testid="stTable"] p {{ color: {p['text']} !important; }}
+/* Expander headers: our card colour and text colour, open or closed, so
+   Streamlit's own (possibly dark) theme never shows through. */
+.stApp div[data-testid="stExpander"] details > summary,
+.stApp div[data-testid="stExpander"] details[open] > summary {{
+  background: {p['card_bg']} !important; color: {p['text']} !important;
+}}
+.stApp div[data-testid="stExpander"] summary p,
+.stApp div[data-testid="stExpander"] summary span,
+.stApp div[data-testid="stExpander"] summary div {{ color: {p['text']} !important; }}
+.stApp div[data-testid="stExpander"] details[open] > summary {{
+  border-bottom: 1px solid {p['card_border']};
+}}
+/* Built-in success / error / info alerts in our own colours. */
+.stApp .stAlertContainer {{ background: transparent !important; }}
+.stApp [data-testid="stAlertContentSuccess"] {{
+  background: {p['confirmed_bg']}; color: {p['confirmed_text']};
+  border: 1px solid {p['confirmed_border']}; border-radius: 0.7rem; padding: 0.65rem 0.9rem;
+}}
+.stApp [data-testid="stAlertContentError"] {{
+  background: {p['banner_red_bg']}; color: {p['banner_red_text']};
+  border: 1px solid {p['banner_red_border']}; border-radius: 0.7rem; padding: 0.65rem 0.9rem;
+}}
+.stApp [data-testid="stAlertContentInfo"] {{
+  background: {p['accent_soft']}; color: {p['accent_soft_text']};
+  border: 1px solid {p['accent']}; border-radius: 0.7rem; padding: 0.65rem 0.9rem;
+}}
+.stApp [data-testid="stAlertContentWarning"] {{
+  background: {p['banner_yellow_bg']}; color: {p['banner_yellow_text']};
+  border: 1px solid {p['banner_yellow_border']}; border-radius: 0.7rem; padding: 0.65rem 0.9rem;
+}}
+.stApp [data-testid="stAlertContentSuccess"] p, .stApp [data-testid="stAlertContentSuccess"] span,
+.stApp [data-testid="stAlertContentError"] p, .stApp [data-testid="stAlertContentError"] span,
+.stApp [data-testid="stAlertContentInfo"] p, .stApp [data-testid="stAlertContentInfo"] span,
+.stApp [data-testid="stAlertContentWarning"] p, .stApp [data-testid="stAlertContentWarning"] span {{
+  color: inherit !important;
 }}
 .stApp input, .stApp textarea {{
   background: {p['panel_bg']}; color: {p['text']}; border-color: {p['border']};
@@ -221,10 +264,10 @@ h1, h2, h3, h4 {{ letter-spacing: -0.02em; color: {p['text']}; }}
 .sc-pill-done {{
   background: {p['done_bg']}; color: {p['done_text']}; border-color: {p['green_border']};
 }}
-.sc-pill-done .sc-pill-icon {{ background: {p['green_border']}; color: {p['done_text']}; }}
+.sc-pill-done .sc-pill-icon {{ background: transparent; color: {p['done_text']}; }}
 .sc-pill-locked {{ background: {p['locked_bg']}; color: {p['locked_text']}; border-color: {p['locked_border']}; }}
 .sc-pill-next {{ background: {p['accent_soft']}; color: {p['accent_soft_text']}; border-color: transparent; }}
-.sc-pill-next .sc-pill-icon {{ background: rgba(255, 255, 255, 0.45); color: {p['accent_soft_text']}; }}
+.sc-pill-next .sc-pill-icon {{ background: transparent; color: {p['accent_soft_text']}; }}
 .sc-pill-locked .sc-pill-icon {{ color: {p['locked_text']}; }}
 .sc-pill-link {{
   display: inline-block; width: 0.85rem; height: 2px; border-radius: 2px;
@@ -254,8 +297,10 @@ div.stButton > button:not([kind="primary"]) {{
   background: {p['card_bg']}; color: {p['text']}; border-color: {p['border']};
 }}
 div.stButton > button[kind="primary"] {{
-  background: {p['accent']}; border-color: {p['accent']}; color: {p['accent_text']};
+  background: {p['accent']} !important; border-color: {p['accent']} !important;
+  color: {p['accent_text']} !important;
 }}
+div.stButton > button[kind="primary"] p {{ color: {p['accent_text']} !important; }}
 div.stButton > button[kind="primary"]:hover {{ filter: brightness(1.06); }}
 div[data-testid="stExpander"] details {{
   border-radius: 0.85rem; border: 1px solid {p['card_border']}; background: {p['card_bg']};
@@ -382,13 +427,13 @@ div[data-testid="stExpander"] details {{
 .sc-table {{ width: 100%; border-collapse: collapse; font-size: 0.92rem; color: {p['text']}; }}
 .sc-table th {{
   background: {p['table_head_bg']}; text-align: left; padding: 0.65rem 0.85rem;
-  border-bottom: 1px solid {p['card_border']}; font-weight: 700; color: {p['muted']};
+  border-bottom: 1px solid {p['card_border']}; font-weight: 700; color: {p['note']};
 }}
 .sc-table td {{ padding: 0.7rem 0.85rem; border-bottom: 1px solid {p['card_border']}; vertical-align: top; }}
 .sc-table tr:last-child td {{ border-bottom: none; }}
 .sc-td-question {{ font-weight: 700; font-size: 0.98rem; }}
 .sc-reading {{ font-weight: 700; color: {p['text']}; }}
-.sc-quote {{ color: {p['muted']}; font-style: italic; font-size: 0.86rem; margin-top: 0.15rem; }}
+.sc-quote {{ color: {p['note']}; font-style: italic; font-size: 0.86rem; margin-top: 0.15rem; }}
 .sc-row-flipped td {{ background: {p['row_flipped_bg']}; border-top: 1px solid {p['row_flipped_border']}; border-bottom: 1px solid {p['row_flipped_border']}; }}
 .sc-row-flipped td:first-child {{ border-left: 3px solid {p['row_flipped_border']}; }}
 .sc-row-flipped td:last-child {{ border-right: 3px solid {p['row_flipped_border']}; }}
@@ -420,6 +465,7 @@ div[data-testid="stExpander"] details {{
   box-shadow: 0 1px 2px {p['shadow']};
 }}
 .sc-faq-a {{ color: {p['muted']}; margin: 0; }}
+.sc-note {{ color: {p['note']}; font-size: 0.9rem; }}
 .st-key-faq-section [data-testid="stExpander"] details {{
   background: {p['card_bg']}; border: 1px solid {p['card_border']};
   border-left: 3px solid {p['card_border']}; border-radius: 0.9rem;
@@ -427,11 +473,19 @@ div[data-testid="stExpander"] details {{
   transition: background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease,
     transform 0.18s ease;
 }}
+.st-key-faq-section [data-testid="stExpander"] details:hover,
+.st-key-faq-section [data-testid="stExpander"] details:hover > summary {{
+  background: {p['accent_soft']} !important;
+}}
 .st-key-faq-section [data-testid="stExpander"] details:hover {{
-  background: {p['accent_soft']}; border-left-color: {p['accent']};
+  border-left-color: {p['accent']};
   transform: translateY(-1px); box-shadow: 0 10px 26px {p['shadow_strong']};
 }}
-.st-key-faq-section [data-testid="stExpander"] summary:hover {{ color: {p['accent_soft_text']}; }}
+.st-key-faq-section [data-testid="stExpander"] summary:hover,
+.st-key-faq-section [data-testid="stExpander"] summary:hover p,
+.st-key-faq-section [data-testid="stExpander"] summary:hover span {{
+  color: {p['accent_soft_text']} !important;
+}}
 .st-key-faq-section [data-testid="stExpander"] summary p {{ font-weight: 700; }}
 .sc-footer {{
   margin-top: 2.5rem; padding-top: 1.2rem; border-top: 1px solid {p['border']};
@@ -785,10 +839,16 @@ VERDICT_BADGES = {
 }
 
 
-def verdict_badge(verdict: str) -> str:
-    """A coloured pill for one of the AI's verdicts."""
+def verdict_words(verdict: str) -> str:
+    """The plain words for a verdict, e.g. "Meaning changed"."""
+    return VERDICT_BADGES.get(verdict, ("sc-badge-unknown", verdict))[1]
+
+
+def verdict_badge(verdict: str, prefix: str = "") -> str:
+    """A coloured pill for a verdict; "prefix" says whose it is, e.g.
+    "AI said: " or "You said: "."""
     css, label = VERDICT_BADGES.get(verdict, ("sc-badge-unknown", verdict))
-    return f'<span class="sc-badge {css}">{html.escape(label)}</span>'
+    return f'<span class="sc-badge {css}">{html.escape(prefix + label)}</span>'
 
 
 # --- the FAQ and footer --------------------------------------------------------

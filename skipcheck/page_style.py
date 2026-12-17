@@ -1,31 +1,33 @@
-"""Look and feel of the SkipCheck page: colours, hero, steps, badges and cards.
+"""Look and feel of the SkipCheck page: colours, top bar, tables and banners.
 
 Pure text and HTML helpers, no checks and no Streamlit calls, so the page
-only has to place them and tests can read them directly.  Every colour is
-chosen for both light and dark mode.
+only has to place them and tests can read them directly.  Nothing here
+names a language: every heading, column and banner takes the languages
+from the uploaded form.  Every colour is chosen for light and dark mode.
 """
 
 import html
 
-# Colours for the two themes.  Light is white and pale tints with dark ink;
-# dark is soft translucent tints and light ink over a dark page.
+# Colours for the two themes.  Light is a white top bar and cards on a
+# pale grey page with blue accents; dark is soft tints on a dark page.
 PALETTES = {
     "light": {
-        "page_bg": "#ffffff",
-        "panel_bg": "#f8fafc",
-        "text": "#0f172a",
-        "muted": "#64748b",
-        "border": "#e2e8f0",
-        "accent": "#4f46e5",
+        "page_bg": "#f5f6fa",
+        "topbar_bg": "#ffffff",
+        "panel_bg": "#ffffff",
+        "text": "#111827",
+        "muted": "#6b7280",
+        "border": "#e5e7eb",
+        "accent": "#2563eb",
         "accent_text": "#ffffff",
-        "accent_soft": "#eef2ff",
-        "accent_soft_text": "#4338ca",
+        "accent_soft": "#e0ecff",
+        "accent_soft_text": "#1d4ed8",
         "card_bg": "#ffffff",
-        "card_border": "#e2e8f0",
-        "table_head_bg": "#f8fafc",
-        "locked_bg": "#f1f5f9",
-        "locked_text": "#94a3b8",
-        "locked_border": "#e2e8f0",
+        "card_border": "#e5e7ee",
+        "table_head_bg": "#f3f5f9",
+        "locked_bg": "#eef0f4",
+        "locked_text": "#6b7280",
+        "locked_border": "#e2e5eb",
         "done_bg": "#dcfce7",
         "done_text": "#15803d",
         "red_bg": "#fee2e2",
@@ -45,26 +47,38 @@ PALETTES = {
         "total_good": "#16a34a",
         "orange": "#ea580c",
         "grey_edge": "#94a3b8",
-        "hero_from": "#eef2ff",
-        "hero_to": "#fdf2f8",
-        "shadow": "rgba(15, 23, 42, 0.08)",
-        "shadow_strong": "rgba(15, 23, 42, 0.14)",
+        "banner_red_bg": "#fef2f2",
+        "banner_red_border": "#fecaca",
+        "banner_red_text": "#b91c1c",
+        "banner_yellow_bg": "#fffbeb",
+        "banner_yellow_border": "#fde68a",
+        "banner_yellow_text": "#92400e",
+        "confirmed_bg": "#dcfce7",
+        "confirmed_text": "#15803d",
+        "confirmed_border": "#86efac",
+        "row_flipped_bg": "#fff1f2",
+        "row_flipped_border": "#f87171",
+        "xlsx_bg": "#16a34a",
+        "xlsx_text": "#ffffff",
+        "shadow": "rgba(15, 23, 42, 0.07)",
+        "shadow_strong": "rgba(15, 23, 42, 0.13)",
     },
     "dark": {
         "page_bg": "#0b0f17",
+        "topbar_bg": "#111827",
         "panel_bg": "#111827",
         "text": "#f1f5f9",
         "muted": "#94a3b8",
         "border": "#1f2937",
-        "accent": "#818cf8",
+        "accent": "#60a5fa",
         "accent_text": "#0b0f17",
-        "accent_soft": "rgba(129, 140, 248, 0.16)",
-        "accent_soft_text": "#c7d2fe",
+        "accent_soft": "rgba(96, 165, 250, 0.16)",
+        "accent_soft_text": "#93c5fd",
         "card_bg": "#111827",
         "card_border": "#1f2937",
         "table_head_bg": "#131c2b",
-        "locked_bg": "#111827",
-        "locked_text": "#64748b",
+        "locked_bg": "#161d2b",
+        "locked_text": "#7c8798",
         "locked_border": "#1f2937",
         "done_bg": "rgba(74, 222, 128, 0.16)",
         "done_text": "#86efac",
@@ -85,8 +99,19 @@ PALETTES = {
         "total_good": "#4ade80",
         "orange": "#fb923c",
         "grey_edge": "#64748b",
-        "hero_from": "rgba(129, 140, 248, 0.22)",
-        "hero_to": "rgba(236, 72, 153, 0.12)",
+        "banner_red_bg": "rgba(248, 113, 113, 0.12)",
+        "banner_red_border": "rgba(248, 113, 113, 0.45)",
+        "banner_red_text": "#fca5a5",
+        "banner_yellow_bg": "rgba(251, 191, 36, 0.10)",
+        "banner_yellow_border": "rgba(251, 191, 36, 0.4)",
+        "banner_yellow_text": "#fcd34d",
+        "confirmed_bg": "rgba(74, 222, 128, 0.16)",
+        "confirmed_text": "#86efac",
+        "confirmed_border": "rgba(74, 222, 128, 0.45)",
+        "row_flipped_bg": "rgba(248, 113, 113, 0.10)",
+        "row_flipped_border": "rgba(248, 113, 113, 0.6)",
+        "xlsx_bg": "#16a34a",
+        "xlsx_text": "#ffffff",
         "shadow": "rgba(0, 0, 0, 0.35)",
         "shadow_strong": "rgba(0, 0, 0, 0.5)",
     },
@@ -110,44 +135,36 @@ html, body, .stApp, .stApp p, .stApp h1, .stApp h2, .stApp h3, .stApp h4,
 }}
 .stApp, [data-testid="stAppViewContainer"] {{ background: {p['page_bg']}; color: {p['text']}; }}
 .block-container {{
-  padding-top: 1rem !important; padding-bottom: 2.5rem; max-width: 1100px;
-  margin: 0 auto;
+  padding-top: 0 !important; padding-bottom: 2.5rem; max-width: 1100px; margin: 0 auto;
 }}
 h1, h2, h3, h4 {{ letter-spacing: -0.02em; color: {p['text']}; }}
-.sc-hero {{
-  background: linear-gradient(135deg, {p['hero_from']} 0%, {p['page_bg']} 55%, {p['hero_to']} 100%);
-  border: 1px solid {p['border']}; border-radius: 1.4rem;
-  padding: 2.6rem 1.5rem 1.8rem 1.5rem; text-align: center; margin: 0.2rem 0 1.4rem 0;
+.stApp h2 {{ font-size: 1.9rem; font-weight: 800; margin: 0.2rem 0 0.1rem 0; }}
+.sc-topbar {{
+  position: relative; left: 50%; margin-left: -50vw; width: 100vw; box-sizing: border-box;
+  background: {p['topbar_bg']}; border-bottom: 1px solid {p['border']};
+  padding: 0.8rem 1.5rem; margin-bottom: 1.5rem;
 }}
-.sc-hero-title {{
-  font-size: 3.4rem; font-weight: 800; letter-spacing: -0.04em; line-height: 1.05;
-  margin: 0; color: {p['text']};
+.sc-topbar-inner {{
+  max-width: 1100px; margin: 0 auto; display: flex; align-items: center;
+  justify-content: space-between; gap: 1rem; flex-wrap: wrap;
 }}
-.sc-hero-tagline {{
-  font-size: 1.35rem; font-weight: 700; color: {p['text']};
-  margin: 0.8rem auto 0.4rem auto; max-width: 720px;
+.sc-brand-wrap {{ display: flex; align-items: center; gap: 0.6rem; }}
+.sc-logo {{
+  width: 2rem; height: 2rem; border-radius: 0.55rem; background: {p['accent']};
+  color: {p['accent_text']}; display: inline-flex; align-items: center;
+  justify-content: center; flex: none;
 }}
-.sc-hero-sub {{
-  font-size: 1rem; color: {p['muted']}; margin: 0 auto; max-width: 680px;
+.sc-brand {{ font-weight: 800; font-size: 1.25rem; color: {p['text']}; letter-spacing: -0.02em; }}
+.sc-pills {{ display: flex; gap: 0.45rem; flex-wrap: wrap; }}
+.sc-pill {{
+  display: flex; flex-direction: column; padding: 0.35rem 0.85rem;
+  border-radius: 999px; font-weight: 600; font-size: 0.88rem; line-height: 1.2;
+  background: {p['locked_bg']}; color: {p['locked_text']};
 }}
-.sc-how {{ display: flex; gap: 0.9rem; flex-wrap: wrap; margin-top: 1.7rem; text-align: left; }}
-.sc-how-card {{
-  flex: 1 1 200px; background: {p['card_bg']}; border: 1px solid {p['card_border']};
-  border-radius: 0.95rem; padding: 1rem 1.05rem;
-  box-shadow: 0 1px 2px {p['shadow']}, 0 6px 18px {p['shadow']};
-  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
-}}
-.sc-how-card:hover {{
-  transform: translateY(-3px); border-color: {p['accent']};
-  box-shadow: 0 10px 26px {p['shadow_strong']};
-}}
-.sc-how-icon {{
-  display: inline-flex; width: 2.2rem; height: 2.2rem; align-items: center;
-  justify-content: center; border-radius: 0.65rem; background: {p['accent_soft']};
-  color: {p['accent_soft_text']}; margin-bottom: 0.5rem;
-}}
-.sc-how-title {{ font-weight: 700; font-size: 0.98rem; color: {p['text']}; }}
-.sc-how-text {{ font-size: 0.86rem; color: {p['muted']}; margin-top: 0.15rem; }}
+.sc-pill-current {{ background: {p['accent']}; color: {p['accent_text']}; }}
+.sc-pill-done {{ background: {p['done_bg']}; color: {p['done_text']}; }}
+.sc-pill-reason {{ font-size: 0.68rem; font-weight: 500; }}
+.sc-step-sub {{ color: {p['muted']}; font-size: 1.05rem; margin: -0.1rem 0 1.2rem 0; }}
 div.stButton > button {{
   border-radius: 0.7rem; font-weight: 600; padding: 0.5rem 1.1rem;
   transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease,
@@ -165,123 +182,109 @@ div[data-testid="stExpander"] details {{
   border-radius: 0.85rem; border: 1px solid {p['card_border']}; background: {p['card_bg']};
   box-shadow: 0 1px 2px {p['shadow']};
 }}
-.sc-steps {{ display: flex; align-items: flex-start; margin: 0.2rem 0 1.1rem 0; }}
-.sc-step {{
-  flex: 1 1 0; position: relative; text-align: center; padding: 0 0.3rem;
-  color: {p['muted']}; font-size: 0.9rem; font-weight: 600;
-}}
-.sc-step:not(:last-child)::after {{
-  content: ""; position: absolute; top: 1.05rem; left: calc(50% + 1.45rem);
-  right: calc(-50% + 1.45rem); height: 3px; border-radius: 2px;
-  background: {p['locked_border']};
-}}
-.sc-step-done:not(:last-child)::after {{ background: {p['accent']}; }}
-.sc-step-num {{
-  display: inline-flex; width: 2.2rem; height: 2.2rem; align-items: center;
-  justify-content: center; border-radius: 999px; font-size: 0.95rem; font-weight: 700;
-  background: {p['locked_bg']}; color: {p['locked_text']};
-  border: 2px solid {p['locked_border']}; position: relative; z-index: 1;
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
-}}
-.sc-step-text {{ display: flex; flex-direction: column; align-items: center; margin-top: 0.4rem; line-height: 1.25; }}
-.sc-step-current {{ color: {p['accent_soft_text']}; }}
-.sc-step-current .sc-step-num {{
-  background: {p['accent']}; color: {p['accent_text']}; border-color: {p['accent']};
-  box-shadow: 0 0 0 5px {p['accent_soft']};
-}}
-.sc-step-done .sc-step-num {{
-  background: {p['done_bg']}; color: {p['done_text']}; border-color: {p['done_text']};
-}}
-.sc-step-locked {{ color: {p['locked_text']}; opacity: 0.9; }}
-.sc-step-reason {{ font-weight: 400; font-size: 0.75rem; color: {p['locked_text']}; }}
 .st-key-upload-card {{
-  border: 2px dashed {p['locked_border']}; border-radius: 1.2rem;
-  background: {p['panel_bg']}; padding: 2.2rem 1.5rem 1.6rem 1.5rem;
-  max-width: 660px; margin: 0.4rem auto 1rem auto; text-align: center;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+  border: 2px dashed {p['locked_border']}; border-radius: 1.1rem;
+  background: {p['panel_bg']}; padding: 3rem 1.5rem 2.2rem 1.5rem;
+  max-width: 900px; margin: 0.6rem auto 1rem auto; text-align: center;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }}
 .st-key-upload-card:hover {{
   border-color: {p['accent']}; box-shadow: 0 10px 30px {p['shadow']};
 }}
-.sc-upload-icon {{
-  display: inline-flex; width: 3.4rem; height: 3.4rem; align-items: center;
-  justify-content: center; border-radius: 1rem; background: {p['accent_soft']};
-  color: {p['accent_soft_text']}; margin-bottom: 0.7rem;
-}}
-.sc-upload-title {{ font-size: 1.3rem; font-weight: 700; color: {p['text']}; }}
-.sc-upload-types {{ font-size: 0.9rem; color: {p['muted']}; margin: 0.25rem 0 0.9rem 0; }}
+.sc-drop-title {{ font-size: 1.5rem; font-weight: 700; color: {p['text']}; }}
+.sc-drop-sub {{ font-size: 0.95rem; color: {p['muted']}; margin: 0.3rem 0 1rem 0; }}
 .st-key-upload-card [data-testid="stFileUploaderDropzone"] {{
   background: transparent; border: none; padding: 0.2rem; justify-content: center;
 }}
 .st-key-upload-card [data-testid="stFileUploaderDropzoneInstructions"] {{ display: none; }}
-.st-key-upload-card .stButton {{ display: flex; justify-content: center; margin-top: 0.4rem; }}
-.sc-badge {{
-  display: inline-block; padding: 0.15rem 0.65rem; border-radius: 999px;
-  font-size: 0.82rem; font-weight: 600; border: 1px solid; white-space: nowrap;
-  color: {p['text']};
+.st-key-upload-card .stButton {{ display: flex; justify-content: center; margin-top: 0.5rem; }}
+.sc-file-card {{
+  display: flex; align-items: center; gap: 0.9rem; max-width: 760px; margin: 0 auto 0.9rem auto;
+  background: {p['card_bg']}; border: 1px solid {p['card_border']}; border-radius: 0.9rem;
+  padding: 0.9rem 1.1rem; box-shadow: 0 1px 2px {p['shadow']}, 0 6px 18px {p['shadow']};
 }}
-.sc-badge-changed {{ background: {p['red_bg']}; color: {p['red_text']}; border-color: {p['red_border']}; }}
-.sc-badge-same {{ background: {p['green_bg']}; color: {p['green_text']}; border-color: {p['green_border']}; }}
-.sc-badge-person {{ background: {p['amber_bg']}; color: {p['amber_text']}; border-color: {p['amber_border']}; }}
-.sc-review-head {{ display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; margin: 0.1rem 0 0.5rem 0; }}
-.sc-qname {{ font-weight: 700; font-size: 1.05rem; color: {p['text']}; }}
-.sc-summary {{ display: flex; gap: 0.9rem; flex-wrap: wrap; margin: 0.4rem 0 0.9rem 0; }}
-.sc-summary-card {{
-  flex: 1 1 200px; background: {p['card_bg']}; border: 1px solid {p['card_border']};
-  border-radius: 1rem; padding: 1.1rem 1.2rem; color: {p['text']};
+.sc-xlsx-icon {{
+  width: 2.9rem; height: 2.9rem; border-radius: 0.55rem; background: {p['xlsx_bg']};
+  color: {p['xlsx_text']}; font-weight: 800; font-size: 0.78rem; letter-spacing: 0.02em;
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+}}
+.sc-file-name {{ font-weight: 700; font-size: 1.08rem; color: {p['text']}; }}
+.sc-file-sub {{ color: {p['muted']}; font-size: 0.85rem; }}
+.sc-loaded {{
+  margin-left: auto; background: {p['confirmed_bg']}; color: {p['confirmed_text']};
+  border: 1px solid {p['confirmed_border']}; border-radius: 999px;
+  padding: 0.18rem 0.75rem; font-weight: 700; font-size: 0.85rem; white-space: nowrap;
+}}
+.sc-numbers {{
+  display: flex; gap: 0.85rem; flex-wrap: wrap; max-width: 760px; margin: 0 auto 1.1rem auto;
+}}
+.sc-number-card {{
+  flex: 1 1 190px; background: {p['card_bg']}; border: 1px solid {p['card_border']};
+  border-radius: 0.9rem; padding: 1rem 1.15rem;
   box-shadow: 0 1px 2px {p['shadow']}, 0 6px 18px {p['shadow']};
   transition: transform 0.18s ease, box-shadow 0.18s ease;
 }}
-.sc-summary-card:hover {{ transform: translateY(-3px); box-shadow: 0 10px 26px {p['shadow_strong']}; }}
-.sc-summary-number {{ font-size: 2.9rem; font-weight: 800; line-height: 1.05; }}
-.sc-summary-label {{ color: {p['muted']}; font-size: 0.92rem; font-weight: 600; margin-top: 0.2rem; }}
-.sc-summary-bad .sc-summary-number {{ color: {p['total_bad']}; }}
-.sc-summary-good .sc-summary-number {{ color: {p['total_good']}; }}
-.sc-summary-warn .sc-summary-number {{ color: {p['amber_text']}; }}
-.sc-summary-info .sc-summary-number {{ color: {p['accent_soft_text']}; }}
-.sc-total {{ display: flex; align-items: baseline; gap: 0.6rem; margin: 0.2rem 0 0.4rem 0; }}
-.sc-total-number {{ font-size: 3.4rem; font-weight: 800; line-height: 1; }}
-.sc-total-label {{ font-size: 1.35rem; font-weight: 600; color: {p['text']}; }}
-.sc-total-bad .sc-total-number {{ color: {p['total_bad']}; }}
-.sc-total-good .sc-total-number {{ color: {p['total_good']}; }}
+.sc-number-card:hover {{ transform: translateY(-2px); box-shadow: 0 10px 26px {p['shadow_strong']}; }}
+.sc-number-value {{ font-size: 2.2rem; font-weight: 800; line-height: 1.1; color: {p['text']}; }}
+.sc-number-label {{ color: {p['muted']}; font-size: 0.9rem; margin-top: 0.15rem; }}
+.sc-number-accent .sc-number-value {{ color: {p['accent_soft_text']}; }}
+.sc-badge {{
+  display: inline-block; padding: 0.18rem 0.65rem; border-radius: 999px;
+  font-size: 0.85rem; font-weight: 700; border: 1px solid; white-space: nowrap;
+  color: {p['text']};
+}}
+.sc-badge-flipped {{ background: {p['red_bg']}; color: {p['red_text']}; border-color: {p['red_border']}; }}
+.sc-badge-changed {{ background: {p['amber_bg']}; color: {p['amber_text']}; border-color: {p['amber_border']}; }}
+.sc-badge-same {{ background: {p['green_bg']}; color: {p['green_text']}; border-color: {p['green_border']}; }}
+.sc-badge-person {{ background: {p['amber_bg']}; color: {p['amber_text']}; border-color: {p['amber_border']}; }}
+.sc-badge-unknown {{ background: {p['locked_bg']}; color: {p['locked_text']}; border-color: {p['locked_border']}; }}
+.sc-review-head {{ display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; margin: 0.1rem 0 0.5rem 0; }}
+.sc-qname {{ font-weight: 700; font-size: 1.05rem; color: {p['text']}; }}
 .sc-table-wrap {{
-  overflow-x: auto; border: 1px solid {p['border']}; border-radius: 0.9rem;
-  margin: 0.5rem 0 1.2rem 0; background: {p['card_bg']};
+  overflow-x: auto; border: 1px solid {p['card_border']}; border-radius: 0.9rem;
+  margin: 0.5rem 0 1rem 0; background: {p['card_bg']};
   box-shadow: 0 1px 2px {p['shadow']}, 0 6px 18px {p['shadow']};
 }}
 .sc-table {{ width: 100%; border-collapse: collapse; font-size: 0.92rem; color: {p['text']}; }}
 .sc-table th {{
-  background: {p['table_head_bg']}; text-align: left; padding: 0.65rem 0.8rem;
-  border-bottom: 1px solid {p['border']}; font-weight: 700;
+  background: {p['table_head_bg']}; text-align: left; padding: 0.65rem 0.85rem;
+  border-bottom: 1px solid {p['card_border']}; font-weight: 700; color: {p['muted']};
 }}
-.sc-table td {{ padding: 0.6rem 0.8rem; border-bottom: 1px solid {p['border']}; vertical-align: top; }}
+.sc-table td {{ padding: 0.7rem 0.85rem; border-bottom: 1px solid {p['card_border']}; vertical-align: top; }}
 .sc-table tr:last-child td {{ border-bottom: none; }}
-.sc-td-q {{ font-weight: 700; }}
-.sc-td-follow {{ font-weight: 600; }}
-.sc-cell-asked {{ color: {p['green_text']}; font-weight: 600; }}
-.sc-cell-skipped {{ color: {p['red_text']}; font-weight: 700; }}
-.sc-cell-none {{ color: {p['muted']}; }}
-.sc-card {{
-  background: {p['card_bg']}; border: 1px solid {p['card_border']};
-  border-left: 5px solid {p['card_border']};
-  border-radius: 0.9rem; padding: 0.95rem 1.1rem; margin: 0.6rem 0;
-  color: {p['text']};
-  box-shadow: 0 1px 2px {p['shadow']}, 0 6px 18px {p['shadow']};
-  transition: transform 0.18s ease, box-shadow 0.18s ease;
+.sc-td-question {{ font-weight: 700; font-size: 0.98rem; }}
+.sc-reading {{ font-weight: 700; color: {p['text']}; }}
+.sc-quote {{ color: {p['muted']}; font-style: italic; font-size: 0.86rem; margin-top: 0.15rem; }}
+.sc-row-flipped td {{ background: {p['row_flipped_bg']}; border-top: 1px solid {p['row_flipped_border']}; border-bottom: 1px solid {p['row_flipped_border']}; }}
+.sc-row-flipped td:first-child {{ border-left: 3px solid {p['row_flipped_border']}; }}
+.sc-row-flipped td:last-child {{ border-right: 3px solid {p['row_flipped_border']}; }}
+.sc-row-swapped td {{ background: {p['banner_red_bg']}; border-top: 1px solid {p['row_flipped_border']}; border-bottom: 1px solid {p['row_flipped_border']}; }}
+.sc-row-swapped td:first-child {{ border-left: 3px solid {p['row_flipped_border']}; }}
+.sc-row-swapped td:last-child {{ border-right: 3px solid {p['row_flipped_border']}; }}
+.sc-cell-line {{ font-weight: 600; font-size: 0.9rem; margin: 0.12rem 0; }}
+.sc-cell-ok {{ color: {p['green_text']}; }}
+.sc-cell-bad {{ color: {p['red_text']}; }}
+.sc-mark {{ font-weight: 800; margin-right: 0.25rem; }}
+.sc-label-wrong {{ color: {p['red_text']}; font-weight: 700; }}
+.sc-label-ok {{ font-weight: 600; }}
+.sc-banner {{
+  border-radius: 0.75rem; padding: 0.75rem 1rem; margin: 0.6rem 0;
+  font-weight: 600; border: 1px solid; font-size: 0.95rem;
 }}
-.sc-card:hover {{ transform: translateY(-2px); box-shadow: 0 10px 26px {p['shadow_strong']}; }}
-.sc-card-flip {{ border-left-color: {p['total_bad']}; }}
-.sc-card-label {{ border-left-color: {p['orange']}; }}
-.sc-card-noskip {{ border-left-color: {p['grey_edge']}; }}
-.sc-card-title {{ font-weight: 700; font-size: 1.05rem; margin-bottom: 0.25rem; }}
-.sc-card-row {{ margin: 0.15rem 0; }}
-.sc-chip {{
-  display: inline-block; padding: 0.12rem 0.6rem; border-radius: 0.55rem;
-  font-size: 0.88rem; font-weight: 600; margin: 0.15rem 0.3rem 0.1rem 0;
+.sc-banner-red {{ background: {p['banner_red_bg']}; border-color: {p['banner_red_border']}; color: {p['banner_red_text']}; }}
+.sc-banner-yellow {{ background: {p['banner_yellow_bg']}; border-color: {p['banner_yellow_border']}; color: {p['banner_yellow_text']}; }}
+.sc-confirmed {{
+  display: inline-flex; align-items: center; gap: 0.35rem;
+  background: {p['confirmed_bg']}; color: {p['confirmed_text']};
+  border: 1px solid {p['confirmed_border']}; padding: 0.5rem 1rem;
+  border-radius: 0.7rem; font-weight: 700;
 }}
-.sc-chip-asks {{ background: {p['asks_bg']}; color: {p['asks_text']}; }}
-.sc-chip-skips {{ background: {p['skips_bg']}; color: {p['skips_text']}; }}
-.sc-card-note {{ color: {p['muted']}; font-size: 0.9rem; margin-top: 0.35rem; }}
+.sc-summary-line {{
+  margin: 1.5rem 0 0.4rem 0; padding: 0.95rem 1.1rem; text-align: center;
+  background: {p['panel_bg']}; border: 1px solid {p['card_border']};
+  border-radius: 0.85rem; font-weight: 700; font-size: 1.05rem; color: {p['text']};
+  box-shadow: 0 1px 2px {p['shadow']};
+}}
 .sc-faq-a {{ color: {p['muted']}; margin: 0; }}
 .sc-footer {{
   margin-top: 2.5rem; padding-top: 1.2rem; border-top: 1px solid {p['border']};
@@ -308,123 +311,277 @@ def page_css(theme_type=None) -> str:
     )
 
 
-# --- the hero ------------------------------------------------------------------
+# --- the top bar ---------------------------------------------------------------
 
-_UPLOAD_ICON = (
-    '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
-    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
-    '<path d="M12 16V4"/><path d="m6 10 6-6 6 6"/><path d="M4 20h16"/></svg>'
-)
-_COMPARE_ICON = (
-    '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
-    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
-    '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/>'
-    '<path d="M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3Z"/></svg>'
-)
-_SKIP_ICON = (
-    '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
-    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
-    '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>'
-    '<circle cx="9" cy="7" r="4"/><path d="M17 11h6"/><path d="M20 8v6"/></svg>'
-)
-_DROP_ICON = (
-    '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
-    'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'
-    '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/>'
-    '<path d="M14 2v6h6"/><path d="M12 18v-6"/><path d="m9 15 3-3 3 3"/></svg>'
+STEP_NAMES = ["Load form", "Check meaning", "Run households", "Yes/No labels"]
+
+_LOGO_ICON = (
+    '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="3" stroke-linecap="round" stroke-linejoin="round">'
+    '<path d="m5 12 5 5 9-10"/></svg>'
 )
 
 
-def hero_html() -> str:
-    """The hero at the top: big title, bold tagline, short line and the
-    three "how it works" cards."""
-    cards = [
-        (
-            _UPLOAD_ICON,
-            "Upload your form",
-            "An XLSForm from ODK or KoboToolbox, in any number of languages.",
-        ),
-        (
-            _COMPARE_ICON,
-            "AI compares each language",
-            "Gemini reads every language's wording side by side, question by question.",
-        ),
-        (
-            _SKIP_ICON,
-            "See who gets skipped",
-            "Example households run through the real skip rules show who loses a follow-up.",
-        ),
-    ]
-    card_html = "".join(
-        '<div class="sc-how-card">'
-        f'<div class="sc-how-icon">{icon}</div>'
-        f'<div class="sc-how-title">{html.escape(title)}</div>'
-        f'<div class="sc-how-text">{html.escape(text)}</div></div>'
-        for icon, title, text in cards
-    )
-    return (
-        '<section class="sc-hero">'
-        '<h1 class="sc-hero-title">SkipCheck</h1>'
-        '<p class="sc-hero-tagline">Catch translated yes/no questions that send '
-        "households down the wrong path.</p>"
-        '<p class="sc-hero-sub">Upload a translated survey form, let AI compare '
-        "each language, and see which households would lose a follow-up question "
-        "— before your survey goes to the field.</p>"
-        f'<div class="sc-how">{card_html}</div>'
-        "</section>"
-    )
-
-
-def upload_card_html() -> str:
-    """The heading inside the upload card (the uploader and sample button
-    are placed inside the same card by the page)."""
-    return (
-        f'<div class="sc-upload-icon">{_DROP_ICON}</div>'
-        '<div class="sc-upload-title">Drop your XLSForm here</div>'
-        '<div class="sc-upload-types">Accepted file types: .xlsx — an XLSForm '
-        "from ODK or KoboToolbox</div>"
-    )
-
-
-# --- the step bar --------------------------------------------------------------
-
-STEP_NAMES = ["Upload", "Meaning check", "Review", "Results"]
-
-
-def step_bar_html(current: int, readiness) -> str:
-    """The four steps across the top as a progress bar of circles joined by
-    lines.
+def top_bar_html(current: int, readiness) -> str:
+    """The white top bar: blue logo and "SkipCheck" on the left, step pills
+    on the right (blue = current, green = done, grey = not yet with its
+    short reason).
 
     "readiness" has one item per step: None when the step is ready, or a
-    short plain reason (e.g. "Upload a form first") when it is locked.
+    short plain reason (e.g. "Load a form first") when it is locked.
     """
-    parts = ['<div class="sc-steps">']
+    pills = []
     for number, name in enumerate(STEP_NAMES, 1):
         reason = readiness[number - 1]
-        classes = ["sc-step"]
         if number == current:
-            classes.append("sc-step-current")
+            css = "sc-pill sc-pill-current"
         elif reason is not None:
-            classes.append("sc-step-locked")
+            css = "sc-pill sc-pill-locked"
         elif number < current:
-            classes.append("sc-step-done")
-        badge = "✓" if "sc-step-done" in classes else str(number)
+            css = "sc-pill sc-pill-done"
+        else:
+            css = "sc-pill sc-pill-locked"
         reason_html = (
-            f'<span class="sc-step-reason">{html.escape(reason)}</span>'
+            f'<span class="sc-pill-reason">{html.escape(reason)}</span>'
             if reason
             else ""
         )
+        pills.append(
+            f'<span class="{css}">{number} {html.escape(name)}{reason_html}</span>'
+        )
+    return (
+        '<div class="sc-topbar"><div class="sc-topbar-inner">'
+        '<div class="sc-brand-wrap">'
+        f'<span class="sc-logo">{_LOGO_ICON}</span>'
+        '<span class="sc-brand">SkipCheck</span></div>'
+        f'<div class="sc-pills">{"".join(pills)}</div>'
+        "</div></div>"
+    )
+
+
+# --- the upload step -----------------------------------------------------------
+
+def file_card_html(name: str, subtitle: str) -> str:
+    """The loaded-file card: green XLSX icon, file name and "Loaded" badge."""
+    return (
+        '<div class="sc-file-card">'
+        '<span class="sc-xlsx-icon">XLSX</span>'
+        "<div>"
+        f'<div class="sc-file-name">{html.escape(name)}</div>'
+        f'<div class="sc-file-sub">{html.escape(subtitle)}</div>'
+        "</div>"
+        f'<span class="sc-loaded">✓ Loaded</span>'
+        "</div>"
+    )
+
+
+def number_cards_html(cards) -> str:
+    """A row of number cards: "cards" is a list of (number, label) pairs.
+    The last card is highlighted in the accent colour."""
+    parts = ['<div class="sc-numbers">']
+    last = len(cards) - 1
+    for index, (value, label) in enumerate(cards):
+        css = "sc-number-card sc-number-accent" if index == last else "sc-number-card"
         parts.append(
-            f'<div class="{" ".join(classes)}">'
-            f'<span class="sc-step-num">{badge}</span>'
-            f'<span class="sc-step-text">{number} {html.escape(name)}'
-            f"{reason_html}</span></div>"
+            f'<div class="{css}">'
+            f'<div class="sc-number-value">{html.escape(str(value))}</div>'
+            f'<div class="sc-number-label">{html.escape(str(label))}</div></div>'
         )
     parts.append("</div>")
     return "".join(parts)
 
 
-# --- the FAQ -------------------------------------------------------------------
+# --- the readings table (Check meaning step) -----------------------------------
+
+# What the AI's verdicts are called on the readings table's badges.
+TABLE_BADGES = {
+    "MEANING CHANGED": ("sc-badge-flipped", "⚠ Flipped"),
+    "NEEDS A PERSON TO DECIDE": ("sc-badge-changed", "⚠ Changed"),
+    "SAME MEANING": ("sc-badge-same", "✓ Same"),
+}
+
+
+def table_badge(verdict: str) -> str:
+    css, label = TABLE_BADGES.get(verdict, ("sc-badge-unknown", verdict))
+    return f'<span class="sc-badge {css}">{html.escape(label)}</span>'
+
+
+def readings_table_html(languages, rows) -> str:
+    """One row per question: Question, "<language> says" for every language
+    of the form, then Same meaning?.
+
+    Each row is a dict with keys: question, cells (language -> {"reading":
+    bold plain reading, "quote": grey italic quoted words or "", "note":
+    plain note when there is no reading}), verdict and flipped (True puts
+    the row on a light red background with a red border).
+    """
+    head = "".join(f"<th>{html.escape(language)} says</th>" for language in languages)
+    body = []
+    for row in rows:
+        cells = []
+        for language in languages:
+            cell = row["cells"].get(language, {})
+            if cell.get("reading"):
+                quote = (
+                    f'<div class="sc-quote">quote: {html.escape(cell["quote"])}</div>'
+                    if cell.get("quote")
+                    else ""
+                )
+                cells.append(
+                    f'<td><div class="sc-reading">{html.escape(cell["reading"])}</div>'
+                    f"{quote}</td>"
+                )
+            else:
+                cells.append(
+                    f'<td><div class="sc-quote">{html.escape(cell.get("note", "no reading"))}</div></td>'
+                )
+        row_css = "sc-row sc-row-flipped" if row.get("flipped") else "sc-row"
+        body.append(
+            f'<tr class="{row_css}">'
+            f'<td class="sc-td-question">{html.escape(row["question"])}</td>'
+            f'{"".join(cells)}'
+            f"<td>{table_badge(row['verdict'])}</td></tr>"
+        )
+    return (
+        '<div class="sc-table-wrap"><table class="sc-table">'
+        f"<thead><tr><th>Question</th>{head}<th>Same meaning?</th></tr></thead>"
+        f"<tbody>{''.join(body)}</tbody></table></div>"
+    )
+
+
+def confirmed_badge_html() -> str:
+    """Shown in place of the Confirm button once everything is reviewed."""
+    return '<span class="sc-confirmed">✓ Confirmed by you</span>'
+
+
+# --- the households table (Run households step) --------------------------------
+
+def households_table_html(languages, rows) -> str:
+    """Rows: Household, Situation, then one column per language of the form.
+
+    Each row is a dict with keys: household, situation, cells (language ->
+    list of {"ok": bool, "text": "Asked follow_up" or "Skipped follow_up"}).
+    Right answers show a green tick, wrong ones a red cross in red text.
+    """
+    head = "".join(f"<th>{html.escape(language)}</th>" for language in languages)
+    body = []
+    for row in rows:
+        cells = []
+        for language in languages:
+            lines = "".join(
+                f'<div class="sc-cell-line {"sc-cell-ok" if item["ok"] else "sc-cell-bad"}">'
+                f'<span class="sc-mark">{"✓" if item["ok"] else "✗"}</span>'
+                f'{html.escape(item["text"])}</div>'
+                for item in row["cells"].get(language, [])
+            )
+            cells.append(f"<td>{lines}</td>")
+        body.append(
+            "<tr>"
+            f'<td class="sc-td-question">{html.escape(row["household"])}</td>'
+            f"<td>{html.escape(row['situation'])}</td>"
+            f'{"".join(cells)}</tr>'
+        )
+    return (
+        '<div class="sc-table-wrap"><table class="sc-table">'
+        f"<thead><tr><th>Household</th><th>Situation</th>{head}</tr></thead>"
+        f"<tbody>{''.join(body)}</tbody></table></div>"
+    )
+
+
+def banner_html(kind: str, text: str) -> str:
+    """A red or yellow banner with one plain sentence."""
+    return f'<div class="sc-banner sc-banner-{kind}">{html.escape(text)}</div>'
+
+
+def misrouted_banner_text(language, misrouted, total, lost, extra) -> str:
+    """The red banner for one language: how many households are misrouted
+    in that language's version, how many lose a follow-up and how many are
+    asked one for no reason."""
+    households_word = "household" if total == 1 else "households"
+    if misrouted == total:
+        start = f"All {total} {households_word} misrouted"
+    elif misrouted == 1:
+        start = f"1 of {total} {households_word} misrouted"
+    else:
+        start = f"{misrouted} of {total} {households_word} misrouted"
+    lose_word = "loses" if lost == 1 else "lose"
+    extra_word = "is" if extra == 1 else "are"
+    return (
+        f"{start} in the {language} version — {lost} {lose_word} a follow-up, "
+        f"{extra} {extra_word} asked one for no reason."
+    )
+
+
+# --- the Yes/No labels table ---------------------------------------------------
+
+def labels_table_html(rows) -> str:
+    """Rows: Question, Saved as "yes", Saved as "no", Check.
+
+    Each row is a dict with keys: question, language, saved_yes, saved_no,
+    wrong_yes, wrong_no and status ("ok", "swapped" or "unknown").  Wrong
+    labels are shown in red and swapped rows are outlined in red.
+    """
+    body = []
+    for row in rows:
+        status = row.get("status", "ok")
+        row_css = "sc-row sc-row-swapped" if status == "swapped" else "sc-row"
+        yes_css = "sc-label-wrong" if row.get("wrong_yes") else "sc-label-ok"
+        no_css = "sc-label-wrong" if row.get("wrong_no") else "sc-label-ok"
+        if status == "swapped":
+            badge = '<span class="sc-badge sc-badge-flipped">✗ Swapped</span>'
+        elif status == "unknown":
+            badge = '<span class="sc-badge sc-badge-unknown">Can\'t tell</span>'
+        else:
+            badge = '<span class="sc-badge sc-badge-same">✓ OK</span>'
+        body.append(
+            f'<tr class="{row_css}">'
+            f'<td class="sc-td-question">{html.escape(row["question"])}'
+            f'<div class="sc-quote">{html.escape(row.get("language", ""))}</div></td>'
+            f'<td class="{yes_css}">{html.escape(row["saved_yes"])}</td>'
+            f'<td class="{no_css}">{html.escape(row["saved_no"])}</td>'
+            f"<td>{badge}</td></tr>"
+        )
+    return (
+        '<div class="sc-table-wrap"><table class="sc-table">'
+        '<thead><tr><th>Question</th><th>Saved as "yes"</th>'
+        '<th>Saved as "no"</th><th>Check</th></tr></thead>'
+        f"<tbody>{''.join(body)}</tbody></table></div>"
+    )
+
+
+# --- the summary line ----------------------------------------------------------
+
+def _counted(count: int, singular: str, plural: str) -> str:
+    return f"{count} {singular if count == 1 else plural}"
+
+
+def summary_line_html(flipped: int, swapped: int, no_effect: int) -> str:
+    """The one summary line at the end of the flow, e.g. "1 flipped question
+    · 1 swapped Yes/No label · 1 change with no routing effect"."""
+    parts = [
+        _counted(flipped, "flipped question", "flipped questions"),
+        _counted(swapped, "swapped Yes/No label", "swapped Yes/No labels"),
+        _counted(no_effect, "change with no routing effect", "changes with no routing effect"),
+    ]
+    return f'<div class="sc-summary-line">{" · ".join(parts)}</div>'
+
+
+# --- review badges (per-question verdict controls) -----------------------------
+
+VERDICT_BADGES = {
+    "MEANING CHANGED": ("sc-badge-flipped", "Meaning changed"),
+    "SAME MEANING": ("sc-badge-same", "Same meaning"),
+    "NEEDS A PERSON TO DECIDE": ("sc-badge-changed", "Needs a person"),
+}
+
+
+def verdict_badge(verdict: str) -> str:
+    """A coloured pill for one of the AI's verdicts."""
+    css, label = VERDICT_BADGES.get(verdict, ("sc-badge-unknown", verdict))
+    return f'<span class="sc-badge {css}">{html.escape(label)}</span>'
+
+
+# --- the FAQ and footer --------------------------------------------------------
 
 FAQ = [
     (
@@ -494,130 +651,4 @@ def footer_html() -> str:
     return (
         '<div class="sc-footer">SkipCheck — checks translated yes/no questions '
         "in XLSForm surveys. Your form is never changed.</div>"
-    )
-
-
-# --- badges, summary, table and cards ------------------------------------------
-
-# What the AI's verdicts are called on a badge, and their colour.
-VERDICT_BADGES = {
-    "MEANING CHANGED": ("sc-badge-changed", "Meaning changed"),
-    "SAME MEANING": ("sc-badge-same", "Same meaning"),
-    "NEEDS A PERSON TO DECIDE": ("sc-badge-person", "Needs a person"),
-}
-
-
-def verdict_badge(verdict: str) -> str:
-    """A coloured pill for one of the AI's verdicts."""
-    css, label = VERDICT_BADGES.get(verdict, ("sc-badge-person", verdict))
-    return f'<span class="sc-badge {css}">{html.escape(label)}</span>'
-
-
-def summary_cards_html(problems: int, nobody_skipped: int, check_by_hand: int) -> str:
-    """The three big coloured number cards at the top of Results."""
-    cards = [
-        (
-            "sc-summary-bad" if problems else "sc-summary-good",
-            problems,
-            "problem found" if problems == 1 else "problems found",
-        ),
-        ("sc-summary-warn", nobody_skipped, "meaning changed, nobody skipped"),
-        ("sc-summary-info", check_by_hand, "check by hand"),
-    ]
-    parts = ['<div class="sc-summary">']
-    for mood, value, label in cards:
-        parts.append(
-            f'<div class="sc-summary-card {mood}">'
-            f'<div class="sc-summary-number">{value}</div>'
-            f'<div class="sc-summary-label">{label}</div></div>'
-        )
-    parts.append("</div>")
-    return "".join(parts)
-
-
-def total_html(total: int) -> str:
-    """The problem count shown large (kept for simple one-number use)."""
-    word = "problem found" if total == 1 else "problems found"
-    mood = "sc-total-bad" if total else "sc-total-good"
-    return (
-        f'<div class="sc-total {mood}">'
-        f'<span class="sc-total-number">{total}</span>'
-        f'<span class="sc-total-label">{word}</span></div>'
-    )
-
-
-def household_table_html(languages, rows) -> str:
-    """A table of example households: one column per language showing
-    "asked" or "skipped" for each follow-up (skipped is marked in red).
-
-    "rows" is a list of dicts with keys question, household, follow_up and
-    status (language -> "asked", "skipped" or another word).
-    """
-    head = "".join(f"<th>{html.escape(language)}</th>" for language in languages)
-    body = []
-    for row in rows:
-        cells = "".join(
-            f'<td class="sc-cell-{html.escape(str(row["status"].get(language, "none")))}">'
-            f'{html.escape(str(row["status"].get(language, "—")))}</td>'
-            for language in languages
-        )
-        body.append(
-            "<tr>"
-            f'<td class="sc-td-q">{html.escape(row["question"])}</td>'
-            f'<td>{html.escape(row["household"])}</td>'
-            f'<td class="sc-td-follow">{html.escape(row["follow_up"])}</td>'
-            f"{cells}</tr>"
-        )
-    return (
-        '<div class="sc-table-wrap"><table class="sc-table">'
-        "<thead><tr><th>Question</th><th>Example household</th>"
-        f"<th>Follow-up</th>{head}</tr></thead>"
-        f"<tbody>{''.join(body)}</tbody></table></div>"
-    )
-
-
-# Left-edge colour of a problem card: red flip, orange label, grey nobody skipped.
-CARD_KINDS = {"flip": "sc-card-flip", "label": "sc-card-label", "noskip": "sc-card-noskip"}
-
-
-def problem_card_html(
-    question_name: str,
-    follow_up: str,
-    asked_in,
-    skipped_in,
-    description: str = "",
-    kind: str = "flip",
-) -> str:
-    """One problem as a card with a coloured left edge: the question in bold,
-    the follow-up a household loses, and which language asks it and skips it."""
-    asked = ", ".join(html.escape(language) for language in asked_in)
-    skipped = ", ".join(html.escape(language) for language in skipped_in)
-    note = (
-        f'<div class="sc-card-note">{html.escape(description)}</div>'
-        if description
-        else ""
-    )
-    return (
-        f'<div class="sc-card {CARD_KINDS.get(kind, "sc-card-flip")}">'
-        f'<div class="sc-card-title">{html.escape(question_name)}</div>'
-        f'<div class="sc-card-row">Loses follow-up: '
-        f"<b>{html.escape(follow_up)}</b></div>"
-        '<div class="sc-card-row">'
-        f'<span class="sc-chip sc-chip-asks">Asked in: {asked}</span>'
-        f'<span class="sc-chip sc-chip-skips">Skipped in: {skipped}</span>'
-        "</div>"
-        f"{note}"
-        "</div>"
-    )
-
-
-def nobody_skipped_card_html(question_name: str) -> str:
-    """A grey-edged card for a question whose meaning changed without any
-    household losing a follow-up question."""
-    return (
-        '<div class="sc-card sc-card-noskip">'
-        f'<div class="sc-card-title">{html.escape(question_name)}</div>'
-        '<div class="sc-card-row">Meaning changed, but no household is skipped '
-        "— no follow-up question depends on this question.</div>"
-        "</div>"
     )

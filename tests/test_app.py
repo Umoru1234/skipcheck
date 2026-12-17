@@ -63,6 +63,7 @@ def make_page(tmp_path, step=1):
     at.session_state["review"] = ReviewFile(tmp_path / "sample_household.review.json")
     at.session_state["answers"] = seeded_answers(form)
     at.session_state["form_digest"] = "seeded by the test"
+    at.session_state["form_name"] = "sample_household.xlsx"
     at.session_state["step"] = step
     return at, form
 
@@ -73,13 +74,12 @@ def goto_step(at, step):
     at.run()
 
 
-def test_agree_with_all_button_agrees_with_every_pending_question(tmp_path):
-    at, form = make_page(tmp_path, step=3)
+def test_confirm_button_confirms_every_pending_question(tmp_path):
+    at, form = make_page(tmp_path, step=2)
     at.run()
     assert not at.exception
 
-    button = next(b for b in at.button if b.label == "Agree with all")
-    button.click()
+    next(b for b in at.button if b.label == "Confirm").click()
     at.run()
 
     assert not at.exception
@@ -89,10 +89,13 @@ def test_agree_with_all_button_agrees_with_every_pending_question(tmp_path):
         assert decision is not None, question.name
         assert decision.agreed is True
         assert decision.verdict == "SAME MEANING"
+    # the Confirm button is replaced by the green "Confirmed by you" badge
+    assert not any(b.label == "Confirm" for b in at.button)
+    assert any("Confirmed by you" in m.value for m in at.markdown)
 
 
-def test_agree_with_all_never_touches_a_decision_already_made(tmp_path):
-    at, form = make_page(tmp_path, step=3)
+def test_confirm_never_touches_a_decision_already_made(tmp_path):
+    at, form = make_page(tmp_path, step=2)
     review = at.session_state["review"]
     first = form.yes_no_questions[0]
     options = form.choice_lists[first.choice_list]
@@ -108,8 +111,7 @@ def test_agree_with_all_never_touches_a_decision_already_made(tmp_path):
     at.run()
     assert not at.exception
 
-    button = next(b for b in at.button if b.label == "Agree with all")
-    button.click()
+    next(b for b in at.button if b.label == "Confirm").click()
     at.run()
 
     assert not at.exception
@@ -123,11 +125,25 @@ def test_agree_with_all_never_touches_a_decision_already_made(tmp_path):
         assert after.get(question.name).agreed is True
 
 
+def test_change_a_verdict_buttons_still_set_a_single_verdict(tmp_path):
+    at, _form = make_page(tmp_path, step=2)
+    at.run()
+    assert not at.exception
+    next(tg for tg in at.toggle if tg.label == "Change a verdict").set_value(True)
+    at.run()
+    assert not at.exception
+    next(b for b in at.button if b.key == "Meaning changed-all_children_online").click()
+    at.run()
+    assert not at.exception
+    after = ReviewFile(tmp_path / "sample_household.review.json")
+    assert after.get("all_children_online").verdict == "MEANING CHANGED"
+
+
 def test_page_runs_clean_before_any_review(tmp_path):
     at, _form = make_page(tmp_path)
     at.run()
     assert not at.exception
-    assert any(">SkipCheck<" in m.value for m in at.markdown)
+    assert any('class="sc-brand">SkipCheck<' in m.value for m in at.markdown)
 
 
 # --- a dropped Gemini connection while pressing "Run meaning check" ------------
@@ -388,23 +404,12 @@ def press_run_meaning_check(at):
     at.run()
 
 
-def summary_cards(at):
-    """The three summary cards at the top of Results: [(number, label), ...]."""
+def summary_line_text(at):
+    """The one summary line at the end of the flow, as plain words."""
     for element in at.markdown:
-        if 'class="sc-summary"' in element.value:
-            numbers = re.findall(r'sc-summary-number">(\d+)<', element.value)
-            labels = re.findall(r'sc-summary-label">([^<]+)<', element.value)
-            return list(zip(numbers, labels))
-    return []
-
-
-def problem_count_text(at):
-    """The problem count on the first summary card, as plain words."""
-    cards = summary_cards(at)
-    if not cards:
-        return ""
-    number, label = cards[0]
-    return f"{number} {label}"
+        if 'class="sc-summary-line"' in element.value:
+            return re.sub(r"<[^>]+>", "", element.value)
+    return ""
 
 
 def page_text(at):
@@ -426,7 +431,7 @@ def test_dropped_connection_never_crashes_results_on_sample_form(tmp_path, monke
     at.run()
     assert not at.exception
     press_run_meaning_check(at)
-    goto_step(at, 4)  # Results
+    goto_step(at, 3)  # Run households
 
     assert not at.exception
     assert models.calls == 3  # three tries, then a plain message
@@ -454,7 +459,7 @@ def test_gemini_call_that_never_answers_times_out_instead_of_hanging(
     press_run_meaning_check(at)
     elapsed = time.monotonic() - started
     models.release.set()  # let the stuck fake calls finish
-    goto_step(at, 4)  # Results
+    goto_step(at, 3)  # Run households
 
     assert not at.exception
     assert elapsed < 10  # it gave up instead of hanging
@@ -482,7 +487,7 @@ def test_reach_line_lists_only_questions_that_ended_check_by_hand(
 
     at.run()
     press_run_meaning_check(at)
-    goto_step(at, 4)  # Results
+    goto_step(at, 3)  # Run households
 
     assert not at.exception
     # Gemini could not be reached for q_recent (no saved answer)...
@@ -490,7 +495,7 @@ def test_reach_line_lists_only_questions_that_ended_check_by_hand(
     # ...while q_every came from a saved answer, was tested from its readings
     # and counted, so the reach line must not name it.
     text = "\n".join(page_text(at))
-    assert problem_count_text(at) == "1 problem found"
+    assert "All 1 household misrouted in the French (fr) version" in text
     assert UNTESTABLE_NOTE in text
     reach = next(c.value for c in at.caption if "Gemini couldn't be reached" in c.value)
     assert "q_recent" in reach
@@ -498,7 +503,7 @@ def test_reach_line_lists_only_questions_that_ended_check_by_hand(
 
 
 def test_question_counted_as_a_problem_is_not_also_shown_as_check_by_hand(tmp_path):
-    at, form = make_page(tmp_path, step=4)
+    at, form = make_page(tmp_path, step=3)
     answers = at.session_state["answers"]
     # Identical readings: the meaning simulation can find no household.
     answers["has_electricity"].verdict = "MEANING CHANGED"
@@ -511,10 +516,10 @@ def test_question_counted_as_a_problem_is_not_also_shown_as_check_by_hand(tmp_pa
 
     assert not at.exception
     text = "\n".join(page_text(at))
-    assert problem_count_text(at) == "1 problem found"
     # has_electricity is shown once, as the Yes/No label problem about light_source
-    assert "Yes/No labels on wrong codes" in text
+    assert ">has_electricity<" in text
     assert "light_source" in text
+    assert "All 1 household misrouted in the French (fr) version" in text
     assert UNTESTABLE_NOTE not in text
 
 
@@ -593,7 +598,7 @@ def test_question_missing_from_batch_reply_is_the_only_one_checked_by_hand(
 
     at.run()
     press_run_meaning_check(at)
-    goto_step(at, 4)  # Results
+    goto_step(at, 3)  # Run households
 
     assert not at.exception
     assert models.calls == 1  # no extra call for the missing question
@@ -601,7 +606,7 @@ def test_question_missing_from_batch_reply_is_the_only_one_checked_by_hand(
     assert answers["q_every"].verdict == "MEANING CHANGED"
     assert answers["q_recent"].verdict == "NEEDS A PERSON TO DECIDE"
     text = "\n".join(page_text(at))
-    assert problem_count_text(at) == "1 problem found"  # q_every still tested
+    assert "All 1 household misrouted in the French (fr) version" in text
     assert f"q_recent: {UNTESTABLE_NOTE}" in text  # only q_recent by hand
 
 
@@ -624,8 +629,8 @@ def test_dropped_connection_on_made_up_form_never_crashes(
     assert models.calls == 3
     assert at.session_state["gemini_unreachable"] == ["sold_produce"]
     assert any("Gemini couldn't be reached" in e.value for e in at.error)
-    goto_step(at, 4)  # step 4 is not ready: no answers yet
-    assert [h.value for h in at.header] == ["2. Meaning check"]
+    goto_step(at, 3)  # step 3 is not ready: no answers yet
+    assert [h.value for h in at.header] == ["What does each language actually ask?"]
 
 
 def test_saved_answers_without_example_answers_make_no_gemini_call(tmp_path, monkeypatch):
@@ -638,7 +643,7 @@ def test_saved_answers_without_example_answers_make_no_gemini_call(tmp_path, mon
 
     at.run()
     assert not at.exception
-    assert "4. Results" not in [h.value for h in at.header]  # nothing drawn yet
+    assert "Are the Yes/No labels on the right codes?" not in [h.value for h in at.header]
 
     press_run_meaning_check(at)
 
@@ -651,7 +656,7 @@ def test_saved_answers_without_example_answers_make_no_gemini_call(tmp_path, mon
     line = next(c.value for c in at.caption if c.value.startswith("Checked "))
     assert "(0 Gemini requests: 0 asked Gemini, 1 from saved answers)" in line
 
-    goto_step(at, 4)  # Results
+    goto_step(at, 3)  # Run households
     text = "\n".join(page_text(at))
     assert UNTESTABLE_NOTE in text  # MEANING CHANGED without example answers
     assert "Gemini couldn't be reached" not in text
@@ -685,95 +690,145 @@ def test_saved_same_meaning_answers_without_example_are_never_check_by_hand(
     press_run_meaning_check(at)
     assert not at.exception
     assert models.calls == 0
-    goto_step(at, 4)
-    assert summary_cards(at) == [
-        ("1", "problem found"),  # only the sample form's label problem
-        ("0", "meaning changed, nobody skipped"),
-        ("0", "check by hand"),
-    ]
+    goto_step(at, 3)
     assert UNTESTABLE_NOTE not in "\n".join(page_text(at))
+    goto_step(at, 4)
+    assert summary_line_text(at) == (
+        "0 flipped questions · 1 swapped Yes/No label · 0 changes with no routing effect"
+    )
 
 
-# --- the finished look and step flow (sample form, saved answers only) ---------
+# --- the mockup look and step flow (sample form, saved answers only) ----------
 
-def test_page_shows_hero_and_step_bar(tmp_path):
-    at, _form = make_page(tmp_path)
-    at.run()
-
-    assert not at.exception
-    hero = next(m.value for m in at.markdown if 'class="sc-hero"' in m.value)
-    assert ">SkipCheck<" in hero
-    assert "Catch translated yes/no questions that send households down the wrong path." in hero
-    assert hero.count('class="sc-how-card"') == 3
-    for title in ("Upload your form", "AI compares each language", "See who gets skipped"):
-        assert title in hero
-    # the step bar across the top names all four steps
-    bar = next(m.value for m in at.markdown if 'class="sc-steps"' in m.value)
-    for label in ("1 Upload", "2 Meaning check", "3 Review", "4 Results"):
-        assert label in bar
-    assert [h.value for h in at.header] == ["1. Upload"]  # one step at a time
-
-
-def test_upload_step_is_a_drag_and_drop_card_with_sample_button(tmp_path):
+def test_top_bar_and_step_headings(tmp_path):
     at, _form = make_page(tmp_path, step=1)
     at.run()
 
     assert not at.exception
+    bar = next(m.value for m in at.markdown if 'class="sc-topbar"' in m.value)
+    assert "sc-logo" in bar and 'class="sc-brand">SkipCheck<' in bar
+    for label in ("1 Load form", "2 Check meaning", "3 Run households", "4 Yes/No labels"):
+        assert label in bar
+    assert "sc-pill-current" in bar
+    assert not any('class="sc-hero"' in m.value for m in at.markdown)
+    assert [h.value for h in at.header] == ["Load your survey form"]
     text = "\n".join(page_text(at))
+    assert (
+        "An XLSForm with English (en) and French (fr) labels. The skip rules are shared."
+        in text
+    )
+
+
+def test_upload_step_drop_box_then_file_and_number_cards(tmp_path):
+    fresh = AppTest.from_file(str(APP), default_timeout=30)
+    fresh.run()
+    assert not fresh.exception
+    text = "\n".join(page_text(fresh))
     assert "Drop your XLSForm here" in text
-    assert "Accepted file types: .xlsx" in text
-    assert next(b for b in at.button if b.label == "Try the sample form")
+    assert ".xlsx · stays on your computer" in text
+    assert next(b for b in fresh.button if b.label == "Try the sample form")
+
+    at, _form = make_page(tmp_path, step=1)
+    at.run()
+    assert not at.exception
+    text = "\n".join(page_text(at))
+    assert 'class="sc-file-card"' in text
+    assert "sample_household.xlsx" in text and "Sample form · fictional" in text
+    assert "XLSX" in text and "✓ Loaded" in text
+    assert 'sc-number-value">14<' in text  # questions
+    assert 'sc-number-value">2<' in text  # languages
+    assert "languages: English (en), French (fr)" in text
+    assert 'sc-number-value">5<' in text  # yes/no questions that decide a skip
+    assert "yes/no questions decide a skip" in text
 
 
-def test_review_shows_verdict_badges_and_evidence_closed_by_default(tmp_path):
-    at, _form = make_page(tmp_path, step=3)
+def test_meaning_check_table_badges_and_confirm(tmp_path):
+    at, _form = make_page(tmp_path, step=2)
     answers = at.session_state["answers"]
     answers["all_children_online"].verdict = "MEANING CHANGED"
     answers["missed_meal"].verdict = "NEEDS A PERSON TO DECIDE"
+    at.run()
+
+    assert not at.exception
+    assert [h.value for h in at.header] == ["What does each language actually ask?"]
+    table = next(m.value for m in at.markdown if 'class="sc-table"' in m.value)
+    assert "<th>Question</th><th>English (en) says</th><th>French (fr) says</th>" in table
+    assert "<th>Same meaning?</th>" in table
+    assert "sc-reading" in table and "quote: who=&#x27;someone&#x27;" in table
+    assert "⚠ Flipped" in table and "⚠ Changed" in table and "✓ Same" in table
+    assert 'class="sc-row sc-row-flipped"' in table
+    # Confirm at the bottom right turns into the green badge once reviewed
+    next(b for b in at.button if b.label == "Confirm").click()
+    at.run()
+    assert not at.exception
+    assert not any(b.label == "Confirm" for b in at.button)
+    assert any("✓ Confirmed by you" in m.value for m in at.markdown)
+
+
+def test_households_step_table_and_banners(tmp_path):
+    at, _form = make_page(tmp_path, step=3)
+    answers = at.session_state["answers"]
+    flip = answers["all_children_online"]
+    flip.verdict = "MEANING CHANGED"
+    flip.readings[EN]["quantity"] = "all"  # French stays "any"
+    flip.example_answers = {}
+    answers["owns_bicycle"].verdict = "MEANING CHANGED"  # no follow-up depends on it
+    for name in ("all_children_online", "owns_bicycle"):
+        at.session_state["review"].decide(
+            name, "MEANING CHANGED", agreed=False, fingerprint_value="x"
+        )
 
     at.run()
 
     assert not at.exception
+    assert [h.value for h in at.header] == ["What happens to each household?"]
+    table = next(m.value for m in at.markdown if 'class="sc-table"' in m.value)
+    assert "<th>Household</th><th>Situation</th><th>English (en)</th><th>French (fr)</th>" in table
+    assert ">all_children_online<" in table
+    assert 'sc-cell-ok' in table and "✓" in table and "Asked online_barriers" in table
+    assert 'sc-cell-bad' in table and "✗" in table and "Skipped online_barriers" in table
     text = "\n".join(page_text(at))
-    assert 'sc-badge-changed">Meaning changed<' in text
-    assert 'sc-badge-same">Same meaning<' in text
-    assert 'sc-badge-person">Needs a person<' in text
-    evidence = [e for e in at.expander if e.label == "Show evidence"]
-    assert len(evidence) == 8
-    assert all(e.proto.expanded is False for e in evidence)
-    # the quoted words live inside the closed "Show evidence" expanders
-    assert any("quoted words:" in m.value for m in evidence[0].markdown)
-    assert not any("quoted words" in c.value for c in at.caption)
+    # two households are misrouted in French: the meaning flip above and the
+    # sample form's swapped Yes/No labels on has_electricity
+    assert (
+        "All 2 households misrouted in the French (fr) version — "
+        "2 lose a follow-up, 0 are asked one for no reason."
+    ) in text
+    assert "sc-banner-yellow" in text
+    assert "owns_bicycle: meaning changed, but no household is skipped" in text
 
 
-def test_results_show_summary_and_coloured_problem_cards(tmp_path):
+def test_yes_no_labels_step_banners_and_summary_line(tmp_path):
     at, _form = make_page(tmp_path, step=4)
     answers = at.session_state["answers"]
-    target = answers["all_children_online"]
-    target.verdict = "MEANING CHANGED"
-    target.readings[EN]["quantity"] = "all"  # French stays "any"
-    target.example_answers = {}
-    at.session_state["review"].decide(
-        "all_children_online", "MEANING CHANGED", agreed=False, fingerprint_value="x"
-    )
+    flip = answers["all_children_online"]
+    flip.verdict = "MEANING CHANGED"
+    flip.readings[EN]["quantity"] = "all"
+    flip.example_answers = {}
+    answers["owns_bicycle"].verdict = "MEANING CHANGED"
+    for name in ("all_children_online", "owns_bicycle"):
+        at.session_state["review"].decide(
+            name, "MEANING CHANGED", agreed=False, fingerprint_value="x"
+        )
 
     at.run()
 
     assert not at.exception
-    # one meaning flip (all_children_online) plus the sample form's one
-    # Yes/No label problem (has_electricity)
-    assert problem_count_text(at) == "2 problems found"
-    cards = [m.value for m in at.markdown if 'class="sc-card ' in m.value]
-    card = next(c for c in cards if ">all_children_online<" in c)
-    assert 'class="sc-card sc-card-flip"' in card  # red left edge
-    assert "Loses follow-up: <b>online_barriers</b>" in card
-    assert "Asked in: English (en)" in card
-    assert "Skipped in: French (fr)" in card
-    # the label problem gets the same card shape with an orange left edge
-    label_card = next(c for c in cards if ">has_electricity<" in c)
-    assert 'class="sc-card sc-card-label"' in label_card
-    assert "Loses follow-up: <b>light_source</b>" in label_card
-    assert "Asked in:" in label_card and "Skipped in:" in label_card
+    assert [h.value for h in at.header] == ["Are the Yes/No labels on the right codes?"]
+    table = next(m.value for m in at.markdown if 'class="sc-table"' in m.value)
+    assert '<th>Saved as "yes"</th><th>Saved as "no"</th><th>Check</th>' in table
+    assert "✓ OK" in table and "✗ Swapped" in table
+    assert 'class="sc-row sc-row-swapped"' in table
+    assert 'class="sc-label-wrong">Non<' in table
+    assert 'class="sc-label-wrong">Oui<' in table
+    text = "\n".join(page_text(at))
+    assert (
+        "French (fr): the label “Non” means “No” but is saved on the “yes” code."
+    ) in text
+    assert "sc-banner-red" in text
+    assert summary_line_text(at) == (
+        "1 flipped question · 1 swapped Yes/No label · 1 change with no routing effect"
+    )
 
 
 def test_page_style_covers_light_and_dark(tmp_path):
@@ -783,26 +838,31 @@ def test_page_style_covers_light_and_dark(tmp_path):
     assert not at.exception
     style = next(m.value for m in at.markdown if m.value.startswith("<style>"))
     assert "prefers-color-scheme: dark" in style  # unknown theme follows the screen
-    assert "fonts.googleapis.com/css2?family=Inter" in style  # one modern font
-    assert "#ffffff" in style  # light page colour
+    assert "fonts.googleapis.com/css2?family=Inter" in style
+    assert "#f5f6fa" in style  # light page colour
     assert "#0b0f17" in style  # dark page colour
-    assert "linear-gradient" in style  # soft gradient behind the hero
+    assert ".sc-topbar" in style
+    assert "border: 2px dashed" in style
 
 
-# --- step-by-step product: step bar, Back/Next, sample button, FAQ ------------
+# --- step flow: locked pills, Back/Next, sample button, FAQ -------------------
 
-def test_step_bar_locks_steps_not_ready_with_short_reasons():
-    at = AppTest.from_file(str(APP), default_timeout=30)
+def test_step_bar_locks_steps_not_ready_with_short_reasons(tmp_path):
+    fresh = AppTest.from_file(str(APP), default_timeout=30)
+    fresh.run()
+    assert not fresh.exception
+    bar = next(m.value for m in fresh.markdown if 'class="sc-topbar"' in m.value)
+    assert "sc-pill-current" in bar
+    assert bar.count("Load a form first") == 3  # steps 2, 3 and 4
+    assert next(b for b in fresh.button if b.label == "Next").disabled
+    assert next(b for b in fresh.button if b.label == "Back").disabled
+
+    at, _form = make_page(tmp_path, step=1)  # answers ready, nothing reviewed yet
     at.run()
-
-    assert not at.exception
-    bar = next(m.value for m in at.markdown if 'class="sc-steps"' in m.value)
-    assert "sc-step-current" in bar
-    assert "Upload a form first" in bar
-    assert "Run the meaning check first" in bar
-    assert "Review the verdicts first" in bar
-    assert next(b for b in at.button if b.label == "Next").disabled
-    assert next(b for b in at.button if b.label == "Back").disabled
+    bar = next(m.value for m in at.markdown if 'class="sc-topbar"' in m.value)
+    assert "Confirm the readings first" in bar
+    assert "sc-pill-done" not in bar  # still on step 1
+    assert not next(b for b in at.button if b.label == "Next").disabled
 
 
 def test_back_and_next_buttons_walk_through_the_steps_one_at_a_time(tmp_path):
@@ -810,26 +870,30 @@ def test_back_and_next_buttons_walk_through_the_steps_one_at_a_time(tmp_path):
     at.run()
 
     assert not at.exception
-    assert [h.value for h in at.header] == ["1. Upload"]
+    assert [h.value for h in at.header] == ["Load your survey form"]
     assert next(b for b in at.button if b.label == "Back").disabled
-    next_button = next(b for b in at.button if b.label == "Next")
-    assert not next_button.disabled
-
-    next_button.click()
+    next(b for b in at.button if b.label == "Next").click()
     at.run()
-    assert [h.value for h in at.header] == ["2. Meaning check"]
+    assert [h.value for h in at.header] == ["What does each language actually ask?"]
+
+    # step 3 is greyed out until the readings are confirmed
+    assert next(b for b in at.button if b.label == "Next").disabled
+    bar = next(m.value for m in at.markdown if 'class="sc-topbar"' in m.value)
+    assert "Confirm the readings first" in bar
+    next(b for b in at.button if b.label == "Confirm").click()
+    at.run()
+    assert not next(b for b in at.button if b.label == "Next").disabled
 
     next(b for b in at.button if b.label == "Next").click()
     at.run()
-    assert [h.value for h in at.header] == ["3. Review"]
-    # step 4 is greyed out until something is reviewed
-    assert next(b for b in at.button if b.label == "Next").disabled
-    bar = next(m.value for m in at.markdown if 'class="sc-steps"' in m.value)
-    assert "Review the verdicts first" in bar
+    assert [h.value for h in at.header] == ["What happens to each household?"]
+    next(b for b in at.button if b.label == "Next").click()
+    at.run()
+    assert [h.value for h in at.header] == ["Are the Yes/No labels on the right codes?"]
 
     next(b for b in at.button if b.label == "Back").click()
     at.run()
-    assert [h.value for h in at.header] == ["2. Meaning check"]
+    assert [h.value for h in at.header] == ["What happens to each household?"]
 
 
 def test_try_the_sample_form_loads_the_sample_and_uses_saved_answers(
@@ -842,7 +906,7 @@ def test_try_the_sample_form_loads_the_sample_and_uses_saved_answers(
 
     assert not at.exception
     assert at.session_state["step"] == 2
-    assert [h.value for h in at.header] == ["2. Meaning check"]
+    assert [h.value for h in at.header] == ["What does each language actually ask?"]
     form = at.session_state["form"]
     assert len(form.yes_no_questions) == 8
 
@@ -872,13 +936,17 @@ def test_try_the_sample_form_loads_the_sample_and_uses_saved_answers(
     assert models.calls == 0
     assert len(at.session_state["answers"]) == 8
 
+    goto_step(at, 1)
+    text = "\n".join(page_text(at))
+    assert "sample_household.xlsx" in text and "✓ Loaded" in text
+
 
 def test_faq_at_the_bottom_is_an_accordion_with_a_footer(tmp_path):
     at, _form = make_page(tmp_path)
     at.run()
 
     assert not at.exception
-    assert not any(b.label == "FAQ" for b in at.button)  # no top button any more
+    assert not any(b.label == "FAQ" for b in at.button)  # no top button
     faq_questions = [
         "What does SkipCheck check?",
         "Which forms work?",
@@ -899,44 +967,3 @@ def test_faq_at_the_bottom_is_an_accordion_with_a_footer(tmp_path):
     assert "Only yes/no questions are checked" in text
     footer = next(m.value for m in at.markdown if 'class="sc-footer"' in m.value)
     assert "never changed" in footer
-
-
-def test_results_summary_cards_and_household_table(tmp_path):
-    at, _form = make_page(tmp_path, step=4)
-    answers = at.session_state["answers"]
-    flip = answers["all_children_online"]
-    flip.verdict = "MEANING CHANGED"
-    flip.readings[EN]["quantity"] = "all"  # French stays "any"
-    flip.example_answers = {}
-    # no follow-up depends on owns_bicycle: meaning changed, nobody skipped
-    answers["owns_bicycle"].verdict = "MEANING CHANGED"
-    # missed_meal: same readings in both languages and no example answers,
-    # so SkipCheck cannot build a household: check by hand
-    answers["missed_meal"].verdict = "MEANING CHANGED"
-    answers["missed_meal"].example_answers = {}
-    for name in ("all_children_online", "owns_bicycle", "missed_meal"):
-        at.session_state["review"].decide(
-            name, "MEANING CHANGED", agreed=False, fingerprint_value="x"
-        )
-
-    at.run()
-
-    assert not at.exception
-    assert summary_cards(at) == [
-        ("2", "problems found"),  # all_children_online + has_electricity labels
-        ("1", "meaning changed, nobody skipped"),
-        ("1", "check by hand"),
-    ]
-    table = next(m.value for m in at.markdown if 'class="sc-table"' in m.value)
-    assert "<th>Question</th><th>Example household</th><th>Follow-up</th>" in table
-    assert "<th>English (en)</th><th>French (fr)</th>" in table
-    assert "online_barriers" in table
-    assert 'class="sc-cell-asked">asked<' in table
-    assert 'class="sc-cell-skipped">skipped<' in table
-    # the table comes before the problem cards
-    values = [m.value for m in at.markdown]
-    first_card = next(i for i, v in enumerate(values) if 'class="sc-card ' in v)
-    assert values.index(table) < first_card
-    # nobody skipped is a grey-edged card
-    noskip = next(v for v in values if 'class="sc-card sc-card-noskip"' in v)
-    assert ">owns_bicycle<" in noskip

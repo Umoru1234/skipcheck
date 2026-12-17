@@ -4,7 +4,9 @@ Start it with:  streamlit run app.py
 
 All the thinking is done by the skipcheck package; this file only draws
 the page and passes clicks through to it.  The page walks through four
-steps: 1 Upload, 2 Meaning check, 3 Review, 4 Results.
+steps: 1 Load form, 2 Check meaning, 3 Run households, 4 Yes/No labels.
+Every heading, column and banner takes its language names from the
+uploaded form.
 """
 
 import hashlib
@@ -15,25 +17,33 @@ from pathlib import Path
 import streamlit as st
 
 from skipcheck.form_reader import read_form
-from skipcheck.label_check import check_labels, controlling_questions
+from skipcheck.label_check import (
+    WORDS,
+    check_labels,
+    controlling_questions,
+    language_code,
+    meaning_of,
+)
 from skipcheck.meaning_check import MeaningChecker
 from skipcheck.page_style import (
     FAQ,
+    banner_html,
+    confirmed_badge_html,
+    file_card_html,
     footer_html,
-    hero_html,
-    household_table_html,
-    nobody_skipped_card_html,
+    households_table_html,
+    labels_table_html,
+    misrouted_banner_text,
+    number_cards_html,
     page_css,
-    problem_card_html,
-    step_bar_html,
-    summary_cards_html,
-    upload_card_html,
+    readings_table_html,
+    summary_line_html,
+    top_bar_html,
     verdict_badge,
 )
 from skipcheck.review import ReviewFile, agree_with_pending, fingerprint, review_path_for_upload
 from skipcheck.simulation import (
     UNTESTABLE_NOTE,
-    problem_total,
     results_breakdown,
     simulate,
     simulate_label_flips,
@@ -58,10 +68,6 @@ def _theme_type():
 
 st.markdown(f"<style>{page_css(_theme_type())}</style>", unsafe_allow_html=True)
 
-# --- hero at the top ----------------------------------------------------------
-
-st.markdown(hero_html(), unsafe_allow_html=True)
-
 
 # --- loading a form (upload or the sample) ------------------------------------
 
@@ -71,6 +77,7 @@ def load_form(content: bytes, name: str) -> None:
     form_path = folder / name
     form_path.write_bytes(content)
     st.session_state.form = read_form(form_path)
+    st.session_state.form_name = name
     st.session_state.review = ReviewFile(
         review_path_for_upload(name, content, ROOT)
     )
@@ -85,7 +92,7 @@ def load_form(content: bytes, name: str) -> None:
     st.session_state.step = 2
 
 
-# --- the step bar and which steps are ready -----------------------------------
+# --- the top bar and which steps are ready ------------------------------------
 
 form = st.session_state.get("form")
 answers = st.session_state.get("answers") or {}
@@ -95,11 +102,19 @@ reviewed_any = (
     and review is not None
     and any(review.get(question.name) is not None for question in form.yes_no_questions)
 )
+if form is None:
+    step3_reason = "Load a form first"
+elif not answers:
+    step3_reason = "Check the meaning first"
+elif not reviewed_any:
+    step3_reason = "Confirm the readings first"
+else:
+    step3_reason = None
 readiness = [
-    None,  # 1 Upload is always ready
-    None if form is not None else "Upload a form first",
-    None if answers else "Run the meaning check first",
-    None if (answers and reviewed_any) else "Review the verdicts first",
+    None,  # 1 Load form is always ready
+    None if form is not None else "Load a form first",
+    step3_reason,
+    None if form is not None else "Load a form first",
 ]
 step = int(st.session_state.get("step", 1))
 step = max(1, min(step, 4))
@@ -107,7 +122,7 @@ while step > 1 and readiness[step - 1] is not None:
     step -= 1
 st.session_state.step = step
 
-st.markdown(step_bar_html(step, readiness), unsafe_allow_html=True)
+st.markdown(top_bar_html(step, readiness), unsafe_allow_html=True)
 
 nav_back, nav_next, nav_note = st.columns([1, 1, 5])
 if nav_back.button("Back", disabled=step == 1, key="nav-back"):
@@ -120,54 +135,8 @@ if nav_next.button("Next", type="primary", disabled=not next_ready, key="nav-nex
 if step < 4 and not next_ready:
     nav_note.caption(f"Next: {readiness[step]}")
 
-# --- 1. Upload ----------------------------------------------------------------
 
-if step == 1:
-    st.header("1. Upload")
-    with st.container(key="upload-card"):
-        st.markdown(upload_card_html(), unsafe_allow_html=True)
-        uploaded = st.file_uploader(
-            "Upload an XLSForm (.xlsx)", type=["xlsx"], label_visibility="collapsed"
-        )
-        if uploaded is not None:
-            content = uploaded.getvalue()
-            if st.session_state.get("form_digest") != hashlib.sha256(content).hexdigest():
-                try:
-                    load_form(content, uploaded.name)
-                    st.rerun()
-                except Exception as error:  # a file that is not a usable XLSForm
-                    st.session_state.pop("form", None)
-                    st.error(f"That file could not be read as an XLSForm: {error}")
-        if st.button("Try the sample form", key="try-sample"):
-            try:
-                load_form(SAMPLE_FORM.read_bytes(), SAMPLE_FORM.name)
-                st.rerun()
-            except Exception as error:
-                st.error(f"The sample form could not be read: {error}")
-
-    if form is None:
-        st.info("Upload an XLSForm to begin, or try the sample form.")
-    else:
-        st.subheader("Yes/no questions that control skip rules")
-        st.write("Languages on this form: " + ", ".join(form.languages))
-        reference = form.languages[0]
-        rows = []
-        for question in controlling_questions(form):
-            controls = []
-            for dependency in form.dependencies:
-                if dependency.question == question.name and dependency.dependent not in controls:
-                    controls.append(dependency.dependent)
-            rows.append(
-                {
-                    "Question": question.name,
-                    f"Question ({reference})": question.labels.get(reference, ""),
-                    "Controls": ", ".join(controls),
-                }
-            )
-        st.table(rows)
-
-# --- 2. Meaning check ---------------------------------------------------------
-
+# --- shared helpers -----------------------------------------------------------
 
 def ticked_questions():
     """Which controlling questions are ticked on step 2 (kept between steps)."""
@@ -182,14 +151,161 @@ def ticked_questions():
     return names, ticked, skipped
 
 
-if step == 2:
-    st.header("2. Meaning check")
-    st.caption(
-        "Saved Gemini answers are reused, so questions already checked cost nothing; "
-        "only new or edited questions are sent to Gemini, all together in one "
-        "request (at most 10 questions per request)."
+def checked_questions():
+    """The yes/no questions the simulation runs on (ticked ones only)."""
+    controlling_names, ticked, skipped = ticked_questions()
+    checked = {
+        question.name
+        for question in form.yes_no_questions
+        if question.name not in controlling_names or question.name in ticked
+    }
+    return checked, ticked, skipped
+
+
+def example_resolver(question):
+    """The example household's answers from the saved meaning-check answer.
+
+    Missing example answers were fetched when "Run meaning check" was
+    pressed; drawing Results never asks Gemini.
+    """
+    answer = answers.get(question.name)
+    if answer is None:
+        return None
+    return answer.example_answers or None
+
+
+def run_simulation():
+    """Simulate the confirmed verdicts; returns (findings, breakdown)."""
+    checked, _ticked, _skipped = checked_questions()
+    findings = simulate(
+        form, review, answers, only=checked, example_resolver=example_resolver
+    )
+    breakdown = results_breakdown(
+        findings, simulate_label_flips(form, only=checked)
+    )
+    return findings, breakdown
+
+
+def all_reviewed():
+    """True once every answered question has a confirmed decision."""
+    answered = [
+        question
+        for question in form.yes_no_questions
+        if answers.get(question.name) is not None
+    ]
+    if not answered:
+        return False
+    for question in answered:
+        options = form.choice_lists.get(question.choice_list, {})
+        mark = fingerprint(question.labels, options, answers[question.name].verdict)
+        if review.get(question.name) is None or review.is_pending(question.name, mark):
+            return False
+    return True
+
+
+def step_subtitle(step_number):
+    languages = form.languages if form is not None else []
+    if step_number == 1:
+        if len(languages) >= 2:
+            names = ", ".join(languages[:-1]) + " and " + languages[-1]
+            return f"An XLSForm with {names} labels. The skip rules are shared."
+        if languages:
+            return f"An XLSForm with {languages[0]} labels. The skip rules are shared."
+        return "An XLSForm with one label column per language. The skip rules are shared."
+    if step_number == 2:
+        return "The AI states each reading and quotes the exact words it relied on. You confirm."
+    if step_number == 3:
+        return "Example households run through the form's real skip rules, language by language."
+    return "Each Yes/No label is checked against what the word really means in its language."
+
+
+def step_heading(title):
+    st.header(title)
+    st.markdown(
+        f'<p class="sc-step-sub">{step_subtitle(st.session_state.step)}</p>',
+        unsafe_allow_html=True,
     )
 
+
+# --- 1. Load form -------------------------------------------------------------
+
+if step == 1:
+    step_heading("Load your survey form")
+    if form is None:
+        with st.container(key="upload-card"):
+            st.markdown(
+                '<div class="sc-drop-title">Drop your XLSForm here</div>'
+                '<div class="sc-drop-sub">.xlsx · stays on your computer</div>',
+                unsafe_allow_html=True,
+            )
+            uploaded = st.file_uploader(
+                "Upload an XLSForm (.xlsx)", type=["xlsx"], label_visibility="collapsed"
+            )
+            if uploaded is not None:
+                content = uploaded.getvalue()
+                if st.session_state.get("form_digest") != hashlib.sha256(content).hexdigest():
+                    try:
+                        load_form(content, uploaded.name)
+                        st.rerun()
+                    except Exception as error:  # a file that is not a usable XLSForm
+                        st.session_state.pop("form", None)
+                        st.error(f"That file could not be read as an XLSForm: {error}")
+            if st.button("Try the sample form", key="try-sample"):
+                try:
+                    load_form(SAMPLE_FORM.read_bytes(), SAMPLE_FORM.name)
+                    st.rerun()
+                except Exception as error:
+                    st.error(f"The sample form could not be read: {error}")
+    else:
+        name = st.session_state.get("form_name", "form.xlsx")
+        subtitle = (
+            "Sample form · fictional"
+            if name == SAMPLE_FORM.name
+            else "XLSForm · loaded from your computer"
+        )
+        st.markdown(file_card_html(name, subtitle), unsafe_allow_html=True)
+        deciding = len(controlling_questions(form))
+        st.markdown(
+            number_cards_html(
+                [
+                    (form.question_count, "questions"),
+                    (len(form.languages), "languages: " + ", ".join(form.languages)),
+                    (deciding, "yes/no questions decide a skip"),
+                ]
+            ),
+            unsafe_allow_html=True,
+        )
+        with st.expander("Questions that control skip rules", expanded=False):
+            reference = form.languages[0]
+            rows = []
+            for question in controlling_questions(form):
+                controls = []
+                for dependency in form.dependencies:
+                    if dependency.question == question.name and dependency.dependent not in controls:
+                        controls.append(dependency.dependent)
+                rows.append(
+                    {
+                        "Question": question.name,
+                        f"Question ({reference})": question.labels.get(reference, ""),
+                        "Controls": ", ".join(controls),
+                    }
+                )
+            st.table(rows)
+        with st.expander("Load a different form", expanded=False):
+            uploaded = st.file_uploader(
+                "Upload an XLSForm (.xlsx)", type=["xlsx"], key="replace-upload"
+            )
+            if uploaded is not None:
+                try:
+                    load_form(uploaded.getvalue(), uploaded.name)
+                    st.rerun()
+                except Exception as error:
+                    st.error(f"That file could not be read as an XLSForm: {error}")
+
+# --- 2. Check meaning ---------------------------------------------------------
+
+if step == 2:
+    step_heading("What does each language actually ask?")
     controlling = controlling_questions(form)
     for question in controlling:
         st.session_state.setdefault(f"check-{question.name}", True)
@@ -203,7 +319,6 @@ if step == 2:
             for question in controlling:
                 st.session_state[f"check-{question.name}"] = select_all
             st.rerun()
-
         for question in controlling:
             st.checkbox(
                 f"{question.name} — {question.labels.get(form.languages[0], '')}",
@@ -211,7 +326,6 @@ if step == 2:
             )
 
     controlling_names, ticked, skipped = ticked_questions()
-
     if controlling and not ticked:
         st.caption("Tick at least one question to run the check.")
 
@@ -248,8 +362,8 @@ if step == 2:
                 text=f"Asking Gemini about {count} {word} (request {number} of {total})…",
             )
 
-        # One Gemini request per form (split at 10 questions); saved answers and
-        # missing example-household answers are handled inside check_many.
+        # One Gemini request per form (split at 10 questions); saved answers are
+        # never re-asked and missing example-household answers are handled there.
         results = checker.check_many(
             pairs, on_result=show_progress, on_ask=show_asking
         )
@@ -277,163 +391,109 @@ if step == 2:
     if st.session_state.get("last_run_text"):
         st.caption(st.session_state.last_run_text)
 
-# --- 3. Review ----------------------------------------------------------------
-
-
-if step == 3:
-    st.header("3. Review")
-    st.caption(
-        "Agree with the AI, or set the verdict yourself. Decisions are saved in "
-        "the form's review file, shared with the terminal screen, so a later "
-        "visit only asks about new or changed questions."
-    )
-
-    if st.button("Agree with all"):
-        items = [
-            (question, form.choice_lists.get(question.choice_list, {}), answer.verdict)
-            for question in form.yes_no_questions
-            if (answer := answers.get(question.name)) is not None
-        ]
-        agree_with_pending(review, items)
-        st.rerun()
-
-    show_all = st.toggle("Show all questions", value=False, key="show_all")
-
-    for question in form.yes_no_questions:
-        answer = answers.get(question.name)
-        if answer is None:
-            continue
-        options = form.choice_lists.get(question.choice_list, {})
-        mark = fingerprint(question.labels, options, answer.verdict)
-        decision = review.get(question.name)
-        pending = review.is_pending(question.name, mark)
-        status = "needs your review" if pending else decision.verdict
-
-        with st.expander(f"{question.name} — {status}", expanded=pending or show_all):
-            st.markdown(
-                '<div class="sc-review-head">'
-                f'<span class="sc-qname">{question.name}</span>'
-                f"{verdict_badge(answer.verdict)}"
-                "</div>",
-                unsafe_allow_html=True,
-            )
-            evidence = []
-            for language, reading in answer.readings.items():
-                st.markdown(
-                    f"**{language}:** {reading['who']} · {reading['what']} · "
-                    f"quantity: {reading['quantity']} · polarity: {reading['polarity']} · "
-                    f"time frame: {reading['time_frame']}"
-                )
+    if answers:
+        rows = []
+        for question in form.yes_no_questions:
+            answer = answers.get(question.name)
+            if answer is None:
+                continue
+            cells = {}
+            for language in form.languages:
+                reading = answer.readings.get(language)
+                if reading is None:
+                    cells[language] = {"note": answer.note or "no reading"}
+                    continue
                 words = "; ".join(
                     f"{field}='{value}'"
-                    for field, value in reading["deciding_words"].items()
+                    for field, value in reading.get("deciding_words", {}).items()
                     if value
                 )
-                if words:
-                    evidence.append(f"**{language}:** quoted words: {words}")
-            if evidence:
-                with st.expander("Show evidence", expanded=False):
-                    for line in evidence:
-                        st.markdown(line)
-            if not answer.readings:
-                st.caption(answer.note)
-            if answer.example_household:
-                st.caption(f"AI's example household: {answer.example_household}")
-
-            if decision is not None:
-                how = "you agreed" if decision.agreed else "you changed it"
-                note = f" — note: {decision.note}" if decision.note else ""
-                st.success(f"Your decision: {decision.verdict} ({how}){note}")
-
-            note_key = f"note-{question.name}"
-            st.text_input("Optional short note", key=note_key)
-
-            columns = st.columns(4)
-            choices = [
-                ("Agree", answer.verdict, True),
-                ("Same meaning", "SAME MEANING", False),
-                ("Meaning changed", "MEANING CHANGED", False),
-                ("Needs a person", "NEEDS A PERSON TO DECIDE", False),
-            ]
-            for column, (label, verdict, agreed) in zip(columns, choices):
-                if column.button(label, key=f"{label}-{question.name}"):
-                    review.decide(
-                        question.name,
-                        verdict,
-                        st.session_state.get(note_key, ""),
-                        agreed,
-                        mark,
-                    )
-                    review.save()
-                    st.rerun()
-
-# --- 4. Results ---------------------------------------------------------------
-
-
-def problem_cards(form, question_name, household, kind="flip"):
-    """A card for every follow-up this household is asked in one language
-    and skipped in another.  kind colours the card's left edge: red for a
-    meaning flip, orange for a Yes/No label problem."""
-    dependents = []
-    for dependency in form.dependencies:
-        if dependency.question == question_name and dependency.dependent not in dependents:
-            dependents.append(dependency.dependent)
-    cards = []
-    for dependent in dependents:
-        asked_in = [
-            language
-            for language in household.asked
-            if dependent in household.asked[language]
-        ]
-        skipped_in = [
-            language
-            for language in household.asked
-            if dependent not in household.asked[language]
-        ]
-        if asked_in and skipped_in:
-            cards.append(
-                problem_card_html(
-                    question_name,
-                    dependent,
-                    asked_in,
-                    skipped_in,
-                    household.description,
-                    kind=kind,
-                )
+                cells[language] = {
+                    "reading": (
+                        f"{reading.get('who', '')}: {reading.get('what', '')} — "
+                        f"{reading.get('quantity', '')}, {reading.get('polarity', '')}, "
+                        f"time frame: {reading.get('time_frame', '')}"
+                    ),
+                    "quote": words,
+                }
+            rows.append(
+                {
+                    "question": question.name,
+                    "cells": cells,
+                    "verdict": answer.verdict,
+                    "flipped": answer.verdict == "MEANING CHANGED",
+                }
             )
-    return cards
+        st.markdown(
+            readings_table_html(form.languages, rows), unsafe_allow_html=True
+        )
 
+        confirm_left, confirm_right = st.columns([5, 1.6])
+        if all_reviewed():
+            confirm_right.markdown(confirmed_badge_html(), unsafe_allow_html=True)
+        elif confirm_right.button("Confirm", type="primary", key="confirm-readings"):
+            items = [
+                (question, form.choice_lists.get(question.choice_list, {}), answer.verdict)
+                for question in form.yes_no_questions
+                if (answer := answers.get(question.name)) is not None
+            ]
+            agree_with_pending(review, items)
+            st.rerun()
 
-if step == 4:
-    st.header("4. Results")
-    controlling_names, ticked, skipped = ticked_questions()
-    checked = {
-        question.name
-        for question in form.yes_no_questions
-        if question.name not in controlling_names or question.name in ticked
-    }
+        if st.toggle("Change a verdict", value=False, key="show_review"):
+            for question in form.yes_no_questions:
+                answer = answers.get(question.name)
+                if answer is None:
+                    continue
+                options = form.choice_lists.get(question.choice_list, {})
+                mark = fingerprint(question.labels, options, answer.verdict)
+                decision = review.get(question.name)
+                pending = review.is_pending(question.name, mark)
+                status = "needs your review" if pending else decision.verdict
+                with st.expander(f"{question.name} — {status}", expanded=False):
+                    st.markdown(
+                        '<div class="sc-review-head">'
+                        f'<span class="sc-qname">{question.name}</span>'
+                        f"{verdict_badge(answer.verdict)}"
+                        "</div>",
+                        unsafe_allow_html=True,
+                    )
+                    if not answer.readings:
+                        st.caption(answer.note)
+                    if answer.example_household:
+                        st.caption(f"AI's example household: {answer.example_household}")
+                    if decision is not None:
+                        how = "you agreed" if decision.agreed else "you changed it"
+                        note = f" — note: {decision.note}" if decision.note else ""
+                        st.success(f"Your decision: {decision.verdict} ({how}){note}")
+                    note_key = f"note-{question.name}"
+                    st.text_input("Optional short note", key=note_key)
+                    columns = st.columns(4)
+                    choices = [
+                        ("Agree", answer.verdict, True),
+                        ("Same meaning", "SAME MEANING", False),
+                        ("Meaning changed", "MEANING CHANGED", False),
+                        ("Needs a person", "NEEDS A PERSON TO DECIDE", False),
+                    ]
+                    for column, (label, verdict, agreed) in zip(columns, choices):
+                        if column.button(label, key=f"{label}-{question.name}"):
+                            review.decide(
+                                question.name,
+                                verdict,
+                                st.session_state.get(note_key, ""),
+                                agreed,
+                                mark,
+                            )
+                            review.save()
+                            st.rerun()
 
-    def example_resolver(question):
-        """The example household's answers from the saved meaning-check answer.
+# --- 3. Run households --------------------------------------------------------
 
-        Missing example answers were fetched when "Run meaning check" was
-        pressed; drawing Results never asks Gemini.
-        """
-        answer = answers.get(question.name)
-        if answer is None:
-            return None
-        return answer.example_answers or None
-
-    findings = simulate(
-        form, review, answers, only=checked, example_resolver=example_resolver
-    )
-    breakdown = results_breakdown(
-        findings, simulate_label_flips(form, only=checked)
-    )
+if step == 3:
+    step_heading("What happens to each household?")
+    findings, breakdown = run_simulation()
+    checked, ticked, skipped = checked_questions()
     _, label_notes = check_labels(form)
-    # Only questions that really ended as "check by hand" count as untested;
-    # a question Gemini couldn't re-ask may still have been tested from its
-    # readings, or counted as a label problem.
     check_by_hand = {
         finding.question
         for finding in breakdown["other"]
@@ -445,19 +505,6 @@ if step == 4:
         if name in check_by_hand
     ]
 
-    st.markdown(
-        summary_cards_html(
-            problem_total(breakdown),
-            len(breakdown["nobody_skipped"]),
-            len(check_by_hand),
-        ),
-        unsafe_allow_html=True,
-    )
-    st.caption(
-        "Counts households that get the wrong follow-up question: meaning flips "
-        "and Yes/No answer label problems. Changes with nobody skipped, and "
-        "questions that need a person, are listed separately below."
-    )
     unreviewed = [finding for finding in findings if finding.kind == "unreviewed"]
     if unreviewed:
         st.caption(unreviewed_text(len(unreviewed)))
@@ -471,9 +518,15 @@ if step == 4:
             "be tested automatically. Pressing Run meaning check again may fix it."
         )
 
-    # --- table of example households, one column per language ---------------
-    table_rows = []
-    for finding in breakdown["meaning_flips"] + breakdown["label_problems"]:
+    # --- households table: one row per example household ---------------------
+    problem_findings = breakdown["meaning_flips"] + breakdown["label_problems"]
+    source = form.languages[0]
+    stats = {
+        language: {"misrouted": 0, "lost": 0, "extra": 0}
+        for language in form.languages
+    }
+    rows = []
+    for finding in problem_findings:
         dependents = []
         for dependency in form.dependencies:
             if (
@@ -482,54 +535,66 @@ if step == 4:
             ):
                 dependents.append(dependency.dependent)
         for household in finding.households:
+            cells = {language: [] for language in form.languages}
+            misrouted_in = set()
             for dependent in dependents:
-                status = {}
+                source_asked = dependent in household.asked.get(source, [])
                 for language in form.languages:
-                    if language not in household.asked:
-                        status[language] = "—"
-                    elif dependent in household.asked[language]:
-                        status[language] = "asked"
-                    else:
-                        status[language] = "skipped"
-                table_rows.append(
-                    {
-                        "question": finding.question,
-                        "household": household.description,
-                        "follow_up": dependent,
-                        "status": status,
-                    }
-                )
-    if table_rows:
-        st.markdown("#### Example households")
+                    asked = dependent in household.asked.get(language, [])
+                    cells[language].append(
+                        {
+                            "ok": asked == source_asked,
+                            "text": f"{'Asked' if asked else 'Skipped'} {dependent}",
+                        }
+                    )
+                    if asked != source_asked:
+                        misrouted_in.add(language)
+                        if source_asked and not asked:
+                            stats[language]["lost"] += 1
+                        elif not source_asked and asked:
+                            stats[language]["extra"] += 1
+            for language in misrouted_in:
+                stats[language]["misrouted"] += 1
+            rows.append(
+                {
+                    "household": finding.question,
+                    "situation": household.description,
+                    "cells": cells,
+                }
+            )
+
+    if rows:
         st.markdown(
-            household_table_html(form.languages, table_rows),
+            households_table_html(form.languages, rows), unsafe_allow_html=True
+        )
+        for language in form.languages:
+            language_stats = stats[language]
+            if language_stats["misrouted"]:
+                st.markdown(
+                    banner_html(
+                        "red",
+                        misrouted_banner_text(
+                            language,
+                            language_stats["misrouted"],
+                            len(rows),
+                            language_stats["lost"],
+                            language_stats["extra"],
+                        ),
+                    ),
+                    unsafe_allow_html=True,
+                )
+    else:
+        st.caption("No household loses a follow-up question.")
+
+    for finding in breakdown["nobody_skipped"]:
+        st.markdown(
+            banner_html(
+                "yellow",
+                f"{finding.question}: meaning changed, but no household is skipped "
+                "— no follow-up question depends on it.",
+            ),
             unsafe_allow_html=True,
         )
-
-    if breakdown["meaning_flips"]:
-        st.markdown("#### A household loses a follow-up question (meaning flipped)")
-        for finding in breakdown["meaning_flips"]:
-            for household in finding.households:
-                for card in problem_cards(
-                    form, finding.question, household, kind="flip"
-                ):
-                    st.markdown(card, unsafe_allow_html=True)
-
-    if breakdown["label_problems"]:
-        st.markdown("#### A household loses a follow-up question (Yes/No labels on wrong codes)")
-        for finding in breakdown["label_problems"]:
-            for household in finding.households:
-                for card in problem_cards(
-                    form, finding.question, household, kind="label"
-                ):
-                    st.markdown(card, unsafe_allow_html=True)
-
-    if breakdown["nobody_skipped"]:
-        st.markdown("#### Meaning changed, nobody skipped")
-        for finding in breakdown["nobody_skipped"]:
-            st.markdown(
-                nobody_skipped_card_html(finding.question), unsafe_allow_html=True
-            )
 
     if breakdown["needs_person"]:
         st.markdown("#### Needs a person to decide")
@@ -551,6 +616,92 @@ if step == 4:
                 st.markdown(
                     f"- can't tell — {note.list_name} ({note.language}): {note.reason}"
                 )
+
+# --- 4. Yes/No labels ---------------------------------------------------------
+
+if step == 4:
+    step_heading("Are the Yes/No labels on the right codes?")
+    label_flips, label_notes = check_labels(form)
+
+    rows = []
+    for question in controlling_questions(form):
+        options = form.choice_lists.get(question.choice_list, {})
+        if not options:
+            continue
+        for language in form.languages:
+            words = WORDS.get(language_code(language))
+            if words is None:
+                continue
+            saved_yes = options.get("yes", {}).get(language, "")
+            saved_no = options.get("no", {}).get(language, "")
+            if not saved_yes and not saved_no:
+                continue
+            question_flips = [
+                flip
+                for flip in label_flips
+                if flip.question == question.name and flip.language == language
+            ]
+            unrecognised = any(
+                text and meaning_of(text, words) is None
+                for text in (saved_yes, saved_no)
+            )
+            if question_flips:
+                status = "swapped"
+            elif unrecognised:
+                status = "unknown"
+            else:
+                status = "ok"
+            rows.append(
+                {
+                    "question": question.name,
+                    "language": language,
+                    "saved_yes": saved_yes,
+                    "saved_no": saved_no,
+                    "wrong_yes": any(f.stored_as == "yes" for f in question_flips),
+                    "wrong_no": any(f.stored_as == "no" for f in question_flips),
+                    "status": status,
+                }
+            )
+    st.markdown(labels_table_html(rows), unsafe_allow_html=True)
+
+    means_words = {"yes": "Yes", "no": "No", "dk": "Don't know"}
+    seen_banners = set()
+    for flip in label_flips:
+        key = (flip.language, flip.label, flip.stored_as)
+        if key in seen_banners:
+            continue
+        seen_banners.add(key)
+        means_word = means_words.get(flip.means, flip.means)
+        st.markdown(
+            banner_html(
+                "red",
+                f"{flip.language}: the label “{flip.label}” means “{means_word}” "
+                f"but is saved on the “{flip.stored_as}” code. A household whose "
+                f"true answer is “{means_word}” is recorded as “{flip.stored_as}” "
+                "instead.",
+            ),
+            unsafe_allow_html=True,
+        )
+
+    if label_notes:
+        with st.expander("Labels that can't be checked", expanded=False):
+            for note in label_notes:
+                st.markdown(
+                    f"- can't tell — {note.list_name} ({note.language}): {note.reason}"
+                )
+
+    if answers:
+        _findings, breakdown = run_simulation()
+        flipped_count = len(breakdown["meaning_flips"])
+        no_effect_count = len(breakdown["nobody_skipped"])
+    else:
+        flipped_count = 0
+        no_effect_count = 0
+    swapped_count = len({flip.question for flip in label_flips})
+    st.markdown(
+        summary_line_html(flipped_count, swapped_count, no_effect_count),
+        unsafe_allow_html=True,
+    )
 
 # --- FAQ at the bottom of the page, and a simple footer -----------------------
 

@@ -51,6 +51,7 @@ class Form:
     dependencies: list[Dependency]
     unreadable_rules: list[tuple[str, str]]  # (question name, rule text)
     choice_lists: dict[str, dict[str, dict[str, str]]]  # list name -> code -> language -> label
+    question_count: int = 0  # every question on the survey sheet
 
 
 def _text(value) -> str:
@@ -172,4 +173,11 @@ def read_form(path) -> Form:
                     Dependency(name, question.name, f"${{{name}}} = '{code}'")
                 )
 
-    return Form(languages, yes_no_questions, dependencies, unreadable_rules, choice_lists)
+    return Form(
+        languages,
+        yes_no_questions,
+        dependencies,
+        unreadable_rules,
+        choice_lists,
+        len(questions),
+    )

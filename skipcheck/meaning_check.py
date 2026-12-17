@@ -548,12 +548,13 @@ class MeaningChecker:
     def check_many(self, pairs, on_result=None, on_ask=None) -> dict:
         """Check several questions, sending Gemini as few requests as possible.
 
-        "pairs" is a list of (question, options).  Cached answers are used
-        at once and never re-asked.  New or edited questions, and older saved
-        answers that lack the example household's answers, all go to Gemini
-        together: one request per BATCH_SIZE questions.  Each question's
-        piece of the reply is saved on its own, so a broken or missing
-        question never spoils the others and is simply asked again next run.
+        "pairs" is a list of (question, options).  Saved answers are used
+        exactly as saved and never re-asked, so a run with nothing new or
+        edited makes no Gemini request at all.  New or edited questions go
+        to Gemini together: one request per BATCH_SIZE questions.  Each
+        question's piece of the reply is saved on its own, so a broken or
+        missing question never spoils the others and is simply asked again
+        next run.
 
         "on_result(question, answer)" is called each time an answer is ready.
         "on_ask(count, number, total)" is called before each Gemini request,
@@ -565,17 +566,8 @@ class MeaningChecker:
         results = {}
         todo = []
         for question, options in pairs:
-            current_key = cache_key(self.model, question, options)
             answer, key = self._lookup(question, options)
-            # An older saved answer has no example-household answers; it is
-            # asked again in the same request as the new questions.
-            needs_examples = (
-                answer is not None
-                and current_key not in self.cache
-                and answer.verdict == "MEANING CHANGED"
-                and not answer.example_answers
-            )
-            if answer is not None and not needs_examples:
+            if answer is not None:
                 results[question.name] = answer
                 if on_result is not None:
                     on_result(question, answer)
@@ -591,7 +583,7 @@ class MeaningChecker:
         for number, chunk in enumerate(chunks, 1):
             if self.failure is not None:
                 # Gemini already failed this run: skip it for the rest.
-                self._keep_old_answers(chunk, results, on_result)
+                self.unreachable.extend(question.name for question, _, _ in chunk)
                 continue
             if on_ask is not None:
                 on_ask(len(chunk), number, len(chunks))
@@ -601,7 +593,7 @@ class MeaningChecker:
                 raw = client.ask(build_batch_prompt([(q, o) for q, o, _ in chunk]))
             except RuntimeError as error:
                 self.failure = str(error)
-                self._keep_old_answers(chunk, results, on_result)
+                self.unreachable.extend(question.name for question, _, _ in chunk)
                 continue
             parsed = parse_batch_answer(raw, [(q, o) for q, o, _ in chunk])
             for question, _options, key in chunk:
@@ -629,17 +621,6 @@ class MeaningChecker:
                 if on_result is not None:
                     on_result(question, answer)
         return results
-
-    def _keep_old_answers(self, chunk, results, on_result):
-        """A request failed: questions that already had a saved answer keep
-        it, the rest have no answer; all of them are marked unreachable."""
-        for question, options, _key in chunk:
-            self.unreachable.append(question.name)
-            old, _key = self._lookup(question, options)
-            if old is not None and question.name not in results:
-                results[question.name] = old
-                if on_result is not None:
-                    on_result(question, old)
 
     def _check_one(self, question, options, key) -> Answer:
         client = self._make_client(self.model)

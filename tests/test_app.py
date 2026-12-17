@@ -127,7 +127,7 @@ def test_page_runs_clean_before_any_review(tmp_path):
     at, _form = make_page(tmp_path)
     at.run()
     assert not at.exception
-    assert at.title[0].value == "SkipCheck"
+    assert any(">SkipCheck<" in m.value for m in at.markdown)
 
 
 # --- a dropped Gemini connection while pressing "Run meaning check" ------------
@@ -256,17 +256,20 @@ def batch_reply_for(
     return json.dumps({"answers": answers})
 
 
-def seed_old_cache(cache_file, form, target, replies=None):
+def seed_old_cache(cache_file, form, target, replies=None, omit=()):
     """Saved answers from before example answers existed.
 
     "target" (a name or a list of names) has MEANING CHANGED; every other
     question is SAME MEANING.  "replies" maps a question name to its own
-    saved reply text.
+    saved reply text.  Questions named in "omit" are left out of the cache,
+    so they have to be asked of Gemini.
     """
     targets = {target} if isinstance(target, str) else set(target)
     replies = replies or {}
     entries = {}
     for question in form.yes_no_questions:
+        if question.name in omit:
+            continue
         options = form.choice_lists.get(question.choice_list, {})
         verdict = "MEANING CHANGED" if question.name in targets else "SAME MEANING"
         key = cache_key(GEMINI_MODEL, question, options, shape=LEGACY_JSON_SHAPE)
@@ -363,10 +366,10 @@ def patch_gemini(monkeypatch, models, cache_file, timeout_seconds=0.05):
     monkeypatch.setattr(meaning_check, "MeaningChecker", TempCacheChecker)
 
 
-def page_for(form, tmp_path, target, replies=None):
+def page_for(form, tmp_path, target, replies=None, omit=()):
     """The page with an old saved answer for every question, target changed."""
     cache_file = tmp_path / "cache.json"
-    seed_old_cache(cache_file, form, target, replies)
+    seed_old_cache(cache_file, form, target, replies, omit)
     targets = [target] if isinstance(target, str) else list(target)
     review = ReviewFile(tmp_path / "form.review.json")
     for name in targets:
@@ -415,7 +418,9 @@ def page_text(at):
 def test_dropped_connection_never_crashes_results_on_sample_form(tmp_path, monkeypatch):
     form = read_form(SAMPLE)
     models = DisconnectingModels()
-    at, cache_file = page_for(form, tmp_path, "all_children_online")
+    at, cache_file = page_for(
+        form, tmp_path, "all_children_online", omit={"all_children_online"}
+    )
     patch_gemini(monkeypatch, models, cache_file)
 
     at.run()
@@ -430,8 +435,8 @@ def test_dropped_connection_never_crashes_results_on_sample_form(tmp_path, monke
     assert UNTESTABLE_NOTE in text
     assert "Gemini couldn't be reached" in text
     assert "Run meaning check again" in text
-    # the old saved answer is kept, not thrown away
-    assert at.session_state["answers"]["all_children_online"].example_answers == {}
+    # no saved answer existed for it, so it is left for a person
+    assert "all_children_online" not in at.session_state["answers"]
 
 
 def test_gemini_call_that_never_answers_times_out_instead_of_hanging(
@@ -439,7 +444,9 @@ def test_gemini_call_that_never_answers_times_out_instead_of_hanging(
 ):
     form = read_form(SAMPLE)
     models = HangingModels()
-    at, cache_file = page_for(form, tmp_path, "all_children_online")
+    at, cache_file = page_for(
+        form, tmp_path, "all_children_online", omit={"all_children_online"}
+    )
     patch_gemini(monkeypatch, models, cache_file, timeout_seconds=0.05)
 
     at.run()
@@ -469,6 +476,7 @@ def test_reach_line_lists_only_questions_that_ended_check_by_hand(
     at, cache_file = page_for(
         form, tmp_path, ["q_every", "q_recent"],
         replies={"q_every": json.dumps(every_reply)},
+        omit={"q_recent"},
     )
     patch_gemini(monkeypatch, models, cache_file)
 
@@ -477,9 +485,10 @@ def test_reach_line_lists_only_questions_that_ended_check_by_hand(
     goto_step(at, 4)  # Results
 
     assert not at.exception
-    # Gemini could not be reached for either question's example household...
-    assert set(at.session_state["gemini_unreachable"]) == {"q_every", "q_recent"}
-    # ...but q_every was still tested from its readings and counted.
+    # Gemini could not be reached for q_recent (no saved answer)...
+    assert at.session_state["gemini_unreachable"] == ["q_recent"]
+    # ...while q_every came from a saved answer, was tested from its readings
+    # and counted, so the reach line must not name it.
     text = "\n".join(page_text(at))
     assert problem_count_text(at) == "1 problem found"
     assert UNTESTABLE_NOTE in text
@@ -527,11 +536,12 @@ def test_run_line_counts_asked_and_saved_answers_and_stays_on_the_page(
     press_run_meaning_check(at)
 
     assert not at.exception
+    assert models.calls == 0  # every answer was saved
     line = next(c.value for c in at.caption if c.value.startswith("Checked "))
     assert line == (
         "Checked 8 questions in "
         + line.split(" in ", 1)[1].split(" seconds", 1)[0]
-        + " seconds (1 Gemini request: 1 asked Gemini, 7 from saved answers)."
+        + " seconds (0 Gemini requests: 0 asked Gemini, 8 from saved answers)."
     )
 
     at.run()  # a later redraw keeps the line
@@ -576,7 +586,9 @@ def test_question_missing_from_batch_reply_is_the_only_one_checked_by_hand(
             prompt, overrides={"q_every": every, "q_recent": None}  # q_recent left out
         )
     )
-    at, cache_file = page_for(form, tmp_path, ["q_every", "q_recent"])
+    at, cache_file = page_for(
+        form, tmp_path, ["q_every", "q_recent"], omit={"q_every", "q_recent"}
+    )
     patch_gemini(monkeypatch, models, cache_file)
 
     at.run()
@@ -593,81 +605,124 @@ def test_question_missing_from_batch_reply_is_the_only_one_checked_by_hand(
     assert f"q_recent: {UNTESTABLE_NOTE}" in text  # only q_recent by hand
 
 
-def test_dropped_connection_on_made_up_form_leaves_question_untestable(
+def test_dropped_connection_on_made_up_form_never_crashes(
     tmp_path, monkeypatch
 ):
+    """The only question had no saved answer and Gemini was down: the page
+    shows the plain error and stays on the meaning check step."""
+    form = make_timeframe_form(tmp_path)
+    models = DisconnectingModels()
+    at, cache_file = page_for(
+        form, tmp_path, "sold_produce", omit={"sold_produce"}
+    )
+    patch_gemini(monkeypatch, models, cache_file)
+
+    at.run()
+    press_run_meaning_check(at)
+
+    assert not at.exception
+    assert models.calls == 3
+    assert at.session_state["gemini_unreachable"] == ["sold_produce"]
+    assert any("Gemini couldn't be reached" in e.value for e in at.error)
+    goto_step(at, 4)  # step 4 is not ready: no answers yet
+    assert [h.value for h in at.header] == ["2. Meaning check"]
+
+
+def test_saved_answers_without_example_answers_make_no_gemini_call(tmp_path, monkeypatch):
+    """Every question comes from saved answers: no Gemini request at all, and
+    the MEANING CHANGED one without an example household is check by hand."""
     form = make_timeframe_form(tmp_path)
     models = DisconnectingModels()
     at, cache_file = page_for(form, tmp_path, "sold_produce")
     patch_gemini(monkeypatch, models, cache_file)
 
     at.run()
+    assert not at.exception
+    assert "4. Results" not in [h.value for h in at.header]  # nothing drawn yet
+
     press_run_meaning_check(at)
-    goto_step(at, 4)  # Results
 
     assert not at.exception
-    assert models.calls == 3
-    assert at.session_state["gemini_unreachable"] == ["sold_produce"]
+    assert models.calls == 0  # no Gemini call: all answers were saved
+    assert at.session_state["gemini_unreachable"] == []
+    answer = at.session_state["answers"]["sold_produce"]
+    assert answer.from_cache is True
+    assert answer.example_answers == {}
+    line = next(c.value for c in at.caption if c.value.startswith("Checked "))
+    assert "(0 Gemini requests: 0 asked Gemini, 1 from saved answers)" in line
+
+    goto_step(at, 4)  # Results
     text = "\n".join(page_text(at))
-    assert UNTESTABLE_NOTE in text
-    assert "Gemini couldn't be reached" in text
+    assert UNTESTABLE_NOTE in text  # MEANING CHANGED without example answers
+    assert "Gemini couldn't be reached" not in text
 
 
-def test_missing_example_answers_are_asked_for_when_the_button_is_pressed(
+def test_saved_same_meaning_answers_without_example_are_never_check_by_hand(
     tmp_path, monkeypatch
 ):
-    form = make_timeframe_form(tmp_path)
-    models = ReplyingModels(
-        lambda prompt: batch_reply_for(
-            prompt, "MEANING CHANGED", {EN: "no", FR: "yes"}
-        )
-    )
-    at, cache_file = page_for(form, tmp_path, "sold_produce")
+    """SAME MEANING questions do not need an example household."""
+    form = read_form(SAMPLE)
+    cache_file = tmp_path / "cache.json"
+    entries = {}
+    for question in form.yes_no_questions:
+        options = form.choice_lists.get(question.choice_list, {})
+        key = cache_key(GEMINI_MODEL, question, options, shape=LEGACY_JSON_SHAPE)
+        entries[key] = reply_json(form.languages, "SAME MEANING")
+    cache_file.write_text(json.dumps(entries), encoding="utf-8")
+    review = ReviewFile(tmp_path / "form.review.json")
+    for question in form.yes_no_questions:
+        review.decide(question.name, "SAME MEANING", agreed=True, fingerprint_value="x")
+    models = DisconnectingModels()
+    at = AppTest.from_file(str(APP), default_timeout=30)
+    at.session_state["form"] = form
+    at.session_state["review"] = review
+    at.session_state["answers"] = {}
+    at.session_state["form_digest"] = "seeded by the test"
+    at.session_state["step"] = 2
     patch_gemini(monkeypatch, models, cache_file)
 
     at.run()
-    assert not at.exception
-    assert "4. Results" not in [h.value for h in at.header]  # nothing drawn yet
-    assert models.calls == 0
-
     press_run_meaning_check(at)
-
     assert not at.exception
-    assert models.calls == 1  # asked again for the one old answer only
-    names = re.findall(r"^Question name: (.+)$", models.prompts[0], flags=re.M)
-    assert names == ["sold_produce"]
-    assert at.session_state["gemini_unreachable"] == []
-    answer = at.session_state["answers"]["sold_produce"]
-    assert answer.example_answers == {EN: "no", FR: "yes"}
-    goto_step(at, 4)  # Results
-    text = "\n".join(page_text(at))
-    assert "Gemini couldn't be reached" not in text
-    assert problem_count_text(at) == "1 problem found"
-    # the problem is a card: question in bold, follow-up, asked in, skipped in
-    assert "sold_produce" in text
-    assert "Loses follow-up: <b>sale_place</b>" in text
-    assert "Asked in: French (fr)" in text
-    assert "Skipped in: English (en)" in text
+    assert models.calls == 0
+    goto_step(at, 4)
+    assert summary_cards(at) == [
+        ("1", "problem found"),  # only the sample form's label problem
+        ("0", "meaning changed, nobody skipped"),
+        ("0", "check by hand"),
+    ]
+    assert UNTESTABLE_NOTE not in "\n".join(page_text(at))
 
 
-# --- polished look for the demo (sample form, saved answers only) --------------
+# --- the finished look and step flow (sample form, saved answers only) ---------
 
-def test_page_shows_title_plain_sentence_and_step_bar(tmp_path):
+def test_page_shows_hero_and_step_bar(tmp_path):
     at, _form = make_page(tmp_path)
     at.run()
 
     assert not at.exception
-    assert at.title[0].value == "SkipCheck"
-    text = "\n".join(page_text(at))
-    assert (
-        "It finds translated yes/no questions that send households down the "
-        "wrong path in multilingual surveys."
-    ) in text
+    hero = next(m.value for m in at.markdown if 'class="sc-hero"' in m.value)
+    assert ">SkipCheck<" in hero
+    assert "Catch translated yes/no questions that send households down the wrong path." in hero
+    assert hero.count('class="sc-how-card"') == 3
+    for title in ("Upload your form", "AI compares each language", "See who gets skipped"):
+        assert title in hero
     # the step bar across the top names all four steps
     bar = next(m.value for m in at.markdown if 'class="sc-steps"' in m.value)
     for label in ("1 Upload", "2 Meaning check", "3 Review", "4 Results"):
         assert label in bar
     assert [h.value for h in at.header] == ["1. Upload"]  # one step at a time
+
+
+def test_upload_step_is_a_drag_and_drop_card_with_sample_button(tmp_path):
+    at, _form = make_page(tmp_path, step=1)
+    at.run()
+
+    assert not at.exception
+    text = "\n".join(page_text(at))
+    assert "Drop your XLSForm here" in text
+    assert "Accepted file types: .xlsx" in text
+    assert next(b for b in at.button if b.label == "Try the sample form")
 
 
 def test_review_shows_verdict_badges_and_evidence_closed_by_default(tmp_path):
@@ -691,7 +746,7 @@ def test_review_shows_verdict_badges_and_evidence_closed_by_default(tmp_path):
     assert not any("quoted words" in c.value for c in at.caption)
 
 
-def test_results_show_summary_and_problem_cards(tmp_path):
+def test_results_show_summary_and_coloured_problem_cards(tmp_path):
     at, _form = make_page(tmp_path, step=4)
     answers = at.session_state["answers"]
     target = answers["all_children_online"]
@@ -708,13 +763,15 @@ def test_results_show_summary_and_problem_cards(tmp_path):
     # one meaning flip (all_children_online) plus the sample form's one
     # Yes/No label problem (has_electricity)
     assert problem_count_text(at) == "2 problems found"
-    cards = [m.value for m in at.markdown if 'class="sc-card"' in m.value]
+    cards = [m.value for m in at.markdown if 'class="sc-card ' in m.value]
     card = next(c for c in cards if ">all_children_online<" in c)
+    assert 'class="sc-card sc-card-flip"' in card  # red left edge
     assert "Loses follow-up: <b>online_barriers</b>" in card
     assert "Asked in: English (en)" in card
     assert "Skipped in: French (fr)" in card
-    # the label problem gets the same card shape
+    # the label problem gets the same card shape with an orange left edge
     label_card = next(c for c in cards if ">has_electricity<" in c)
+    assert 'class="sc-card sc-card-label"' in label_card
     assert "Loses follow-up: <b>light_source</b>" in label_card
     assert "Asked in:" in label_card and "Skipped in:" in label_card
 
@@ -726,8 +783,10 @@ def test_page_style_covers_light_and_dark(tmp_path):
     assert not at.exception
     style = next(m.value for m in at.markdown if m.value.startswith("<style>"))
     assert "prefers-color-scheme: dark" in style  # unknown theme follows the screen
+    assert "fonts.googleapis.com/css2?family=Inter" in style  # one modern font
     assert "#ffffff" in style  # light page colour
-    assert "#0e1117" in style  # dark page colour
+    assert "#0b0f17" in style  # dark page colour
+    assert "linear-gradient" in style  # soft gradient behind the hero
 
 
 # --- step-by-step product: step bar, Back/Next, sample button, FAQ ------------
@@ -814,28 +873,32 @@ def test_try_the_sample_form_loads_the_sample_and_uses_saved_answers(
     assert len(at.session_state["answers"]) == 8
 
 
-def test_faq_opens_from_the_top_and_closes_again(tmp_path):
+def test_faq_at_the_bottom_is_an_accordion_with_a_footer(tmp_path):
     at, _form = make_page(tmp_path)
-    at.run()
-    assert not any("What does SkipCheck check?" in m.value for m in at.markdown)
-
-    next(b for b in at.button if b.label == "FAQ").click()
     at.run()
 
     assert not at.exception
-    faq = next(m.value for m in at.markdown if 'class="sc-faq"' in m.value)
-    assert "What does SkipCheck check?" in faq
-    assert "ODK or KoboToolbox" in faq
-    assert "never edited" in faq
-    assert "Only the question text" in faq
-    assert "not sensitive" in faq
-    assert "meaning changed, nobody skipped" in faq
-    assert "check by hand" in faq
-    assert "Only yes/no questions are checked" in faq
-
-    next(b for b in at.button if b.label == "FAQ").click()
-    at.run()
-    assert not any("What does SkipCheck check?" in m.value for m in at.markdown)
+    assert not any(b.label == "FAQ" for b in at.button)  # no top button any more
+    faq_questions = [
+        "What does SkipCheck check?",
+        "Which forms work?",
+        "Does SkipCheck change my form?",
+        "What is sent to Gemini?",
+        "Why does a person review the AI's verdicts?",
+        'What does "meaning changed, nobody skipped" mean?',
+        'What does "check by hand" mean?',
+        "What are the limits?",
+    ]
+    accordions = {e.label: e for e in at.expander}
+    for question in faq_questions:
+        assert question in accordions
+        assert accordions[question].proto.expanded is False  # closed by default
+    text = "\n".join(page_text(at))
+    assert "ODK or KoboToolbox" in text
+    assert "Only the question text" in text
+    assert "Only yes/no questions are checked" in text
+    footer = next(m.value for m in at.markdown if 'class="sc-footer"' in m.value)
+    assert "never changed" in footer
 
 
 def test_results_summary_cards_and_household_table(tmp_path):
@@ -872,5 +935,8 @@ def test_results_summary_cards_and_household_table(tmp_path):
     assert 'class="sc-cell-skipped">skipped<' in table
     # the table comes before the problem cards
     values = [m.value for m in at.markdown]
-    first_card = next(i for i, v in enumerate(values) if 'class="sc-card"' in v)
+    first_card = next(i for i, v in enumerate(values) if 'class="sc-card ' in v)
     assert values.index(table) < first_card
+    # nobody skipped is a grey-edged card
+    noskip = next(v for v in values if 'class="sc-card sc-card-noskip"' in v)
+    assert ">owns_bicycle<" in noskip

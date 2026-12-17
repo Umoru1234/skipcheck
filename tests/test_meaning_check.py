@@ -270,36 +270,61 @@ def test_more_than_ten_questions_are_split_into_requests_of_at_most_ten(tmp_path
         assert 1 <= len(prompt_question_names(prompt)) <= 10
 
 
-def test_missing_example_answers_are_asked_for_in_the_same_request(tmp_path):
+def test_saved_answers_are_never_re_asked_even_without_example_answers(tmp_path):
+    """Old saved answers (including MEANING CHANGED ones without the example
+    household's answers) are used exactly as saved: no Gemini call at all."""
+    cache_file = tmp_path / "cache.json"
+    changed = make_question("old_changed", labels=_labels_for(1))
+    same = make_question("old_same", labels=_labels_for(2))
+    legacy_changed = cache_key(GEMINI_MODEL, changed, {}, shape=LEGACY_JSON_SHAPE)
+    legacy_same = cache_key(GEMINI_MODEL, same, {}, shape=LEGACY_JSON_SHAPE)
+    cache_file.write_text(
+        json.dumps(
+            {
+                legacy_changed: example("all_children_online"),
+                legacy_same: example("missed_meal"),
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def never(model):
+        class NoClient:
+            def ask(self, prompt):
+                raise AssertionError("Gemini must not be called for saved answers")
+        return NoClient()
+
+    checker = MeaningChecker(cache_file, make_client=never)
+    results = checker.check_many([(changed, {}), (same, {})])
+
+    assert checker.requests_made == 0
+    assert checker.failure is None
+    assert checker.unreachable == []
+    assert results["old_changed"].verdict == "MEANING CHANGED"
+    assert results["old_changed"].from_cache is True
+    assert results["old_changed"].example_answers == {}
+    assert results["old_same"].verdict == "SAME MEANING"
+    assert results["old_same"].from_cache is True
+
+
+def test_only_new_questions_are_sent_when_old_saved_answers_exist(tmp_path):
     cache_file = tmp_path / "cache.json"
     old_question = make_question("old_changed", labels=_labels_for(1))
     new_question = make_question("brand_new", labels=_labels_for(2))
-    # old_changed has an old-shape saved answer with no example answers.
     legacy_key = cache_key(GEMINI_MODEL, old_question, {}, shape=LEGACY_JSON_SHAPE)
     cache_file.write_text(
         json.dumps({legacy_key: example("all_children_online")}), encoding="utf-8"
     )
 
-    client = FakeClient(
-        lambda prompt: batch_reply_for(
-            prompt, example_answers={"English (en)": "no", "French (fr)": "yes"}
-        )
-    )
+    client = FakeClient(lambda prompt: batch_reply_for(prompt))
     checker = MeaningChecker(cache_file, make_client=lambda model: client)
     results = checker.check_many([(old_question, {}), (new_question, {})])
 
-    assert client.calls == 1  # the re-ask and the new question share one request
-    assert checker.requests_made == 1
-    names = prompt_question_names(client.prompts[0])
-    assert names == ["old_changed", "brand_new"]
-    for name in ("old_changed", "brand_new"):
-        assert results[name].example_answers == {
-            "English (en)": "no",
-            "French (fr)": "yes",
-        }
-        assert results[name].from_cache is False
-    cache = json.loads(cache_file.read_text(encoding="utf-8"))
-    assert cache_key(GEMINI_MODEL, old_question, {}) in cache
+    assert client.calls == 1
+    assert prompt_question_names(client.prompts[0]) == ["brand_new"]
+    assert results["old_changed"].from_cache is True
+    assert results["old_changed"].example_answers == {}
+    assert results["brand_new"].from_cache is False
 
 
 def test_missing_or_broken_question_in_reply_is_marked_check_by_hand(tmp_path):
@@ -344,9 +369,7 @@ def test_missing_or_broken_question_in_reply_is_marked_check_by_hand(tmp_path):
     assert again["good_one"].from_cache is True
 
 
-def test_a_failed_request_skips_the_rest_of_the_run_and_keeps_saved_answers(
-    tmp_path,
-):
+def test_a_failed_request_skips_the_rest_of_the_run(tmp_path):
     class DownClient:
         def __init__(self):
             self.calls = 0
@@ -357,26 +380,18 @@ def test_a_failed_request_skips_the_rest_of_the_run_and_keeps_saved_answers(
                 "Gemini couldn't be reached: the connection dropped or timed out."
             )
 
-    cache_file = tmp_path / "cache.json"
     questions = [
         make_question(f"q{i}", labels=_labels_for(i)) for i in range(12)
     ]
-    legacy_key = cache_key(GEMINI_MODEL, questions[0], {}, shape=LEGACY_JSON_SHAPE)
-    cache_file.write_text(
-        json.dumps({legacy_key: example("all_children_online")}), encoding="utf-8"
-    )
-
     client = DownClient()
-    checker = MeaningChecker(cache_file, make_client=lambda model: client)
+    checker = MeaningChecker(tmp_path / "cache.json", make_client=lambda model: client)
     results = checker.check_many([(question, {}) for question in questions])
 
     assert client.calls == 1  # one failed request; the rest of the run skips Gemini
     assert checker.requests_made == 1
     assert checker.failure
     assert set(checker.unreachable) == {question.name for question in questions}
-    assert results["q0"].verdict == "MEANING CHANGED"  # old saved answer kept
-    assert results["q0"].from_cache is True
-    assert "q1" not in results
+    assert results == {}
 
 
 # --- rate limits wait and retry ------------------------------------------------

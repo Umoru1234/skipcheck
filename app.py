@@ -18,12 +18,16 @@ from skipcheck.form_reader import read_form
 from skipcheck.label_check import check_labels, controlling_questions
 from skipcheck.meaning_check import MeaningChecker
 from skipcheck.page_style import (
-    faq_html,
+    FAQ,
+    footer_html,
+    hero_html,
     household_table_html,
+    nobody_skipped_card_html,
     page_css,
     problem_card_html,
     step_bar_html,
     summary_cards_html,
+    upload_card_html,
     verdict_badge,
 )
 from skipcheck.review import ReviewFile, agree_with_pending, fingerprint, review_path_for_upload
@@ -53,21 +57,10 @@ def _theme_type():
 
 
 st.markdown(f"<style>{page_css(_theme_type())}</style>", unsafe_allow_html=True)
-st.title("SkipCheck")
-st.markdown(
-    '<p class="sc-tagline">It finds translated yes/no questions that send '
-    "households down the wrong path in multilingual surveys.</p>",
-    unsafe_allow_html=True,
-)
 
-# --- FAQ, reachable from the top of the page ----------------------------------
+# --- hero at the top ----------------------------------------------------------
 
-st.session_state.setdefault("show_faq", False)
-if st.button("FAQ", key="faq-toggle"):
-    st.session_state.show_faq = not st.session_state.show_faq
-    st.rerun()
-if st.session_state.show_faq:
-    st.markdown(faq_html(), unsafe_allow_html=True)
+st.markdown(hero_html(), unsafe_allow_html=True)
 
 
 # --- loading a form (upload or the sample) ------------------------------------
@@ -131,22 +124,26 @@ if step < 4 and not next_ready:
 
 if step == 1:
     st.header("1. Upload")
-    uploaded = st.file_uploader("Upload an XLSForm (.xlsx)", type=["xlsx"])
-    if uploaded is not None:
-        content = uploaded.getvalue()
-        if st.session_state.get("form_digest") != hashlib.sha256(content).hexdigest():
+    with st.container(key="upload-card"):
+        st.markdown(upload_card_html(), unsafe_allow_html=True)
+        uploaded = st.file_uploader(
+            "Upload an XLSForm (.xlsx)", type=["xlsx"], label_visibility="collapsed"
+        )
+        if uploaded is not None:
+            content = uploaded.getvalue()
+            if st.session_state.get("form_digest") != hashlib.sha256(content).hexdigest():
+                try:
+                    load_form(content, uploaded.name)
+                    st.rerun()
+                except Exception as error:  # a file that is not a usable XLSForm
+                    st.session_state.pop("form", None)
+                    st.error(f"That file could not be read as an XLSForm: {error}")
+        if st.button("Try the sample form", key="try-sample"):
             try:
-                load_form(content, uploaded.name)
+                load_form(SAMPLE_FORM.read_bytes(), SAMPLE_FORM.name)
                 st.rerun()
-            except Exception as error:  # a file that is not a usable XLSForm
-                st.session_state.pop("form", None)
-                st.error(f"That file could not be read as an XLSForm: {error}")
-    if st.button("Try the sample form", key="try-sample"):
-        try:
-            load_form(SAMPLE_FORM.read_bytes(), SAMPLE_FORM.name)
-            st.rerun()
-        except Exception as error:
-            st.error(f"The sample form could not be read: {error}")
+            except Exception as error:
+                st.error(f"The sample form could not be read: {error}")
 
     if form is None:
         st.info("Upload an XLSForm to begin, or try the sample form.")
@@ -373,9 +370,10 @@ if step == 3:
 # --- 4. Results ---------------------------------------------------------------
 
 
-def problem_cards(form, question_name, household):
+def problem_cards(form, question_name, household, kind="flip"):
     """A card for every follow-up this household is asked in one language
-    and skipped in another."""
+    and skipped in another.  kind colours the card's left edge: red for a
+    meaning flip, orange for a Yes/No label problem."""
     dependents = []
     for dependency in form.dependencies:
         if dependency.question == question_name and dependency.dependent not in dependents:
@@ -400,6 +398,7 @@ def problem_cards(form, question_name, household):
                     asked_in,
                     skipped_in,
                     household.description,
+                    kind=kind,
                 )
             )
     return cards
@@ -511,20 +510,26 @@ if step == 4:
         st.markdown("#### A household loses a follow-up question (meaning flipped)")
         for finding in breakdown["meaning_flips"]:
             for household in finding.households:
-                for card in problem_cards(form, finding.question, household):
+                for card in problem_cards(
+                    form, finding.question, household, kind="flip"
+                ):
                     st.markdown(card, unsafe_allow_html=True)
 
     if breakdown["label_problems"]:
         st.markdown("#### A household loses a follow-up question (Yes/No labels on wrong codes)")
         for finding in breakdown["label_problems"]:
             for household in finding.households:
-                for card in problem_cards(form, finding.question, household):
+                for card in problem_cards(
+                    form, finding.question, household, kind="label"
+                ):
                     st.markdown(card, unsafe_allow_html=True)
 
     if breakdown["nobody_skipped"]:
         st.markdown("#### Meaning changed, nobody skipped")
         for finding in breakdown["nobody_skipped"]:
-            st.markdown(f"- {finding.question}: meaning changed, nobody skipped.")
+            st.markdown(
+                nobody_skipped_card_html(finding.question), unsafe_allow_html=True
+            )
 
     if breakdown["needs_person"]:
         st.markdown("#### Needs a person to decide")
@@ -546,3 +551,12 @@ if step == 4:
                 st.markdown(
                     f"- can't tell — {note.list_name} ({note.language}): {note.reason}"
                 )
+
+# --- FAQ at the bottom of the page, and a simple footer -----------------------
+
+st.markdown("---")
+st.subheader("Frequently asked questions")
+for question, answer in FAQ:
+    with st.expander(question, expanded=False):
+        st.markdown(answer)
+st.markdown(footer_html(), unsafe_allow_html=True)

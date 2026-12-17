@@ -62,6 +62,9 @@ PALETTES = {
         "xlsx_text": "#ffffff",
         "shadow": "rgba(15, 23, 42, 0.07)",
         "shadow_strong": "rgba(15, 23, 42, 0.13)",
+        "grad_a": "#eaf2ff",
+        "grad_b": "#fdf0f7",
+        "scheme": "light",
     },
     "dark": {
         "page_bg": "#0b0f17",
@@ -114,6 +117,9 @@ PALETTES = {
         "xlsx_text": "#ffffff",
         "shadow": "rgba(0, 0, 0, 0.35)",
         "shadow_strong": "rgba(0, 0, 0, 0.5)",
+        "grad_a": "#101b36",
+        "grad_b": "#1a1030",
+        "scheme": "dark",
     },
 }
 
@@ -133,20 +139,50 @@ html, body, .stApp, .stApp p, .stApp h1, .stApp h2, .stApp h3, .stApp h4,
 .stApp label, .stApp button, .stApp input, .stApp textarea, .stApp table {{
   font-family: {_FONT};
 }}
-.stApp, [data-testid="stAppViewContainer"] {{ background: {p['page_bg']}; color: {p['text']}; }}
+.stApp {{
+  color-scheme: {p['scheme']};
+  background: linear-gradient(120deg, {p['page_bg']} 0%, {p['grad_a']} 28%,
+    {p['page_bg']} 52%, {p['grad_b']} 78%, {p['page_bg']} 100%);
+  background-size: 300% 300%;
+  background-attachment: fixed;
+  animation: sc-bg 26s ease-in-out infinite;
+  color: {p['text']};
+}}
+@keyframes sc-bg {{
+  0% {{ background-position: 0% 50%; }}
+  50% {{ background-position: 100% 50%; }}
+  100% {{ background-position: 0% 50%; }}
+}}
+[data-testid="stAppViewContainer"] {{ background: transparent; color: {p['text']}; }}
 .block-container {{
   padding-top: 0 !important; padding-bottom: 2.5rem; max-width: 1100px; margin: 0 auto;
 }}
 h1, h2, h3, h4 {{ letter-spacing: -0.02em; color: {p['text']}; }}
 .stApp h2 {{ font-size: 1.9rem; font-weight: 800; margin: 0.2rem 0 0.1rem 0; }}
-.sc-topbar {{
+.stApp p, .stApp li, .stApp label, .stApp h1, .stApp h2, .stApp h3, .stApp h4,
+.stApp [data-testid="stMarkdownContainer"], .stApp [data-testid="stExpander"] summary,
+.stApp [data-testid="stExpander"] p {{ color: {p['text']}; }}
+.stApp [data-testid="stCaptionContainer"] p, .stApp [data-testid="stCaptionContainer"] {{
+  color: {p['muted']};
+}}
+.stApp input, .stApp textarea {{
+  background: {p['panel_bg']}; color: {p['text']}; border-color: {p['border']};
+}}
+.st-key-topbar {{
   position: relative; left: 50%; margin-left: -50vw; width: 100vw; box-sizing: border-box;
   background: {p['topbar_bg']}; border-bottom: 1px solid {p['border']};
-  padding: 0.8rem 1.5rem; margin-bottom: 1.5rem;
+  padding: 0.65rem 1.5rem; margin-bottom: 1.4rem;
+  box-shadow: 0 1px 3px {p['shadow']};
+}}
+.st-key-topbar [data-testid="stHorizontalBlock"] {{
+  max-width: 1100px; margin: 0 auto; align-items: center; gap: 0.8rem;
+}}
+.st-key-topbar .stButton button {{
+  border-radius: 999px; padding: 0.3rem 0.7rem; background: {p['panel_bg']};
+  border-color: {p['border']}; color: {p['text']}; font-size: 1.05rem; line-height: 1.2;
 }}
 .sc-topbar-inner {{
-  max-width: 1100px; margin: 0 auto; display: flex; align-items: center;
-  justify-content: space-between; gap: 1rem; flex-wrap: wrap;
+  display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
 }}
 .sc-brand-wrap {{ display: flex; align-items: center; gap: 0.6rem; }}
 .sc-logo {{
@@ -161,10 +197,21 @@ h1, h2, h3, h4 {{ letter-spacing: -0.02em; color: {p['text']}; }}
   border-radius: 999px; font-weight: 600; font-size: 0.88rem; line-height: 1.2;
   background: {p['locked_bg']}; color: {p['locked_text']};
 }}
-.sc-pill-current {{ background: {p['accent']}; color: {p['accent_text']}; }}
+.sc-pill-current {{
+  background: {p['accent']}; color: {p['accent_text']}; font-weight: 700;
+  box-shadow: 0 0 0 3px {p['accent_soft']}, 0 6px 16px {p['shadow_strong']};
+}}
 .sc-pill-done {{ background: {p['done_bg']}; color: {p['done_text']}; }}
 .sc-pill-reason {{ font-size: 0.68rem; font-weight: 500; }}
 .sc-step-sub {{ color: {p['muted']}; font-size: 1.05rem; margin: -0.1rem 0 1.2rem 0; }}
+[class*="st-key-step-content"] {{
+  animation: sc-fade-in 0.3s ease both;
+  border-left: 3px solid {p['accent']}; padding-left: 1.1rem;
+}}
+@keyframes sc-fade-in {{
+  from {{ opacity: 0; transform: translateY(6px); }}
+  to {{ opacity: 1; transform: none; }}
+}}
 div.stButton > button {{
   border-radius: 0.7rem; font-weight: 600; padding: 0.5rem 1.1rem;
   transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease,
@@ -173,6 +220,9 @@ div.stButton > button {{
 div.stButton > button:hover {{
   transform: translateY(-1px); box-shadow: 0 6px 16px {p['shadow_strong']};
   border-color: {p['accent']};
+}}
+div.stButton > button:not([kind="primary"]) {{
+  background: {p['card_bg']}; color: {p['text']}; border-color: {p['border']};
 }}
 div.stButton > button[kind="primary"] {{
   background: {p['accent']}; border-color: {p['accent']}; color: {p['accent_text']};
@@ -183,26 +233,50 @@ div[data-testid="stExpander"] details {{
   box-shadow: 0 1px 2px {p['shadow']};
 }}
 .st-key-upload-card {{
-  border: 2px dashed {p['locked_border']}; border-radius: 1.1rem;
-  background: {p['panel_bg']}; padding: 3rem 1.5rem 2.2rem 1.5rem;
-  max-width: 900px; margin: 0.6rem auto 1rem auto; text-align: center;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  position: relative; border: 2px dashed {p['locked_border']}; border-radius: 1.2rem;
+  background: {p['panel_bg']}; padding: 3.2rem 1.5rem 2.6rem 1.5rem;
+  max-width: 900px; margin: 0.6rem auto 0.9rem auto; text-align: center;
+  min-height: 320px; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; cursor: pointer;
+  box-shadow: 0 1px 2px {p['shadow']}, 0 8px 22px {p['shadow']};
+  transition: border-color 0.2s ease, box-shadow 0.25s ease, transform 0.2s ease;
 }}
-.st-key-upload-card:hover {{
-  border-color: {p['accent']}; box-shadow: 0 10px 30px {p['shadow']};
+.st-key-upload-card:hover, .st-key-upload-card:focus-within, .st-key-upload-card.sc-dragover {{
+  border-color: {p['accent']}; transform: translateY(-2px);
+  box-shadow: 0 0 0 6px {p['accent_soft']}, 0 16px 38px {p['shadow_strong']};
 }}
-.sc-drop-title {{ font-size: 1.5rem; font-weight: 700; color: {p['text']}; }}
-.sc-drop-sub {{ font-size: 0.95rem; color: {p['muted']}; margin: 0.3rem 0 1rem 0; }}
+.st-key-upload-card [data-testid="stFileUploader"] {{
+  position: absolute; inset: 0; z-index: 5; opacity: 0; margin: 0; padding: 0;
+}}
+.st-key-upload-card [data-testid="stFileUploader"] > div,
 .st-key-upload-card [data-testid="stFileUploaderDropzone"] {{
-  background: transparent; border: none; padding: 0.2rem; justify-content: center;
+  width: 100%; height: 100%; padding: 0; margin: 0; background: transparent;
+  border: none; min-height: 100%;
+}}
+.st-key-upload-card [data-testid="stFileUploaderDropzone"] button {{
+  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer;
 }}
 .st-key-upload-card [data-testid="stFileUploaderDropzoneInstructions"] {{ display: none; }}
-.st-key-upload-card .stButton {{ display: flex; justify-content: center; margin-top: 0.5rem; }}
+.sc-drop-icon {{
+  display: inline-flex; width: 3.6rem; height: 3.6rem; align-items: center;
+  justify-content: center; border-radius: 1rem; background: {p['accent_soft']};
+  color: {p['accent_soft_text']}; margin-bottom: 0.8rem;
+}}
+.sc-drop-title {{ font-size: 1.5rem; font-weight: 700; color: {p['text']}; }}
+.sc-drop-sub {{ font-size: 0.95rem; color: {p['muted']}; margin: 0.3rem 0 1.1rem 0; }}
+.sc-upload-btn {{
+  display: inline-block; background: {p['accent']}; color: {p['accent_text']};
+  font-weight: 700; padding: 0.6rem 1.3rem; border-radius: 0.75rem;
+  box-shadow: 0 6px 16px {p['shadow']};
+}}
+.sc-sample-wrap {{ display: flex; justify-content: center; margin: 0.2rem 0 1rem 0; }}
 .sc-file-card {{
   display: flex; align-items: center; gap: 0.9rem; max-width: 760px; margin: 0 auto 0.9rem auto;
   background: {p['card_bg']}; border: 1px solid {p['card_border']}; border-radius: 0.9rem;
   padding: 0.9rem 1.1rem; box-shadow: 0 1px 2px {p['shadow']}, 0 6px 18px {p['shadow']};
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
 }}
+.sc-file-card:hover {{ transform: translateY(-2px); box-shadow: 0 10px 26px {p['shadow_strong']}; }}
 .sc-xlsx-icon {{
   width: 2.9rem; height: 2.9rem; border-radius: 0.55rem; background: {p['xlsx_bg']};
   color: {p['xlsx_text']}; font-weight: 800; font-size: 0.78rem; letter-spacing: 0.02em;
@@ -241,10 +315,13 @@ div[data-testid="stExpander"] details {{
 .sc-review-head {{ display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; margin: 0.1rem 0 0.5rem 0; }}
 .sc-qname {{ font-weight: 700; font-size: 1.05rem; color: {p['text']}; }}
 .sc-table-wrap {{
-  overflow-x: auto; border: 1px solid {p['card_border']}; border-radius: 0.9rem;
-  margin: 0.5rem 0 1rem 0; background: {p['card_bg']};
+  overflow-x: auto; border: 1px solid {p['card_border']}; border-left: 3px solid {p['accent']};
+  border-radius: 0.9rem; margin: 0.5rem 0 1rem 0; background: {p['card_bg']};
   box-shadow: 0 1px 2px {p['shadow']}, 0 6px 18px {p['shadow']};
 }}
+.sc-table tbody tr {{ transition: background 0.15s ease; }}
+.sc-table tbody tr:hover td {{ background: {p['accent_soft']}; }}
+.sc-table tbody tr:hover td:first-child {{ box-shadow: inset 3px 0 0 {p['accent']}; }}
 .sc-table {{ width: 100%; border-collapse: collapse; font-size: 0.92rem; color: {p['text']}; }}
 .sc-table th {{
   background: {p['table_head_bg']}; text-align: left; padding: 0.65rem 0.85rem;
@@ -290,6 +367,12 @@ div[data-testid="stExpander"] details {{
   margin-top: 2.5rem; padding-top: 1.2rem; border-top: 1px solid {p['border']};
   text-align: center; color: {p['muted']}; font-size: 0.85rem;
 }}
+@media (prefers-reduced-motion: reduce) {{
+  .stApp, [class*="st-key-step-content"], .sc-number-card, .sc-file-card,
+  div.stButton > button, .st-key-upload-card, .sc-table tbody tr, .sc-pill-current {{
+    animation: none !important; transition: none !important;
+  }}
+}}
 """
 
 
@@ -323,9 +406,10 @@ _LOGO_ICON = (
 
 
 def top_bar_html(current: int, readiness) -> str:
-    """The white top bar: blue logo and "SkipCheck" on the left, step pills
-    on the right (blue = current, green = done, grey = not yet with its
-    short reason).
+    """The inside of the white top bar: blue logo and "SkipCheck" on the
+    left, step pills next to it (blue = current, green = done, grey = not
+    yet with its short reason).  The page places the light/dark switch on
+    the right in the same bar.
 
     "readiness" has one item per step: None when the step is ready, or a
     short plain reason (e.g. "Load a form first") when it is locked.
@@ -350,13 +434,56 @@ def top_bar_html(current: int, readiness) -> str:
             f'<span class="{css}">{number} {html.escape(name)}{reason_html}</span>'
         )
     return (
-        '<div class="sc-topbar"><div class="sc-topbar-inner">'
+        '<div class="sc-topbar-inner">'
         '<div class="sc-brand-wrap">'
         f'<span class="sc-logo">{_LOGO_ICON}</span>'
         '<span class="sc-brand">SkipCheck</span></div>'
         f'<div class="sc-pills">{"".join(pills)}</div>'
-        "</div></div>"
+        "</div>"
     )
+
+
+_UPLOAD_ICON = (
+    '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+    '<path d="M12 16V4"/><path d="m6 10 6-6 6 6"/><path d="M4 20h16"/></svg>'
+)
+
+
+def upload_box_html() -> str:
+    """What is shown inside the dashed upload box: icon, title, the short
+    line and an upload button, stacked and centred.  The real file input
+    is laid invisibly over the whole box by the page."""
+    return (
+        f'<div class="sc-drop-icon">{_UPLOAD_ICON}</div>'
+        '<div class="sc-drop-title">Drop your XLSForm here</div>'
+        '<div class="sc-drop-sub">.xlsx · stays on your computer</div>'
+        '<div class="sc-upload-btn">Upload a file</div>'
+    )
+
+
+# Tells the upload box when a file is dragged over it (adds a class so the
+# box glows and its border turns the accent colour).
+DRAG_SCRIPT = """<script>
+(function () {
+  var doc = window.parent && window.parent.document;
+  if (!doc) return;
+  var card = doc.querySelector('.st-key-upload-card');
+  if (!card || card.dataset.scDrag) return;
+  card.dataset.scDrag = '1';
+  ['dragenter', 'dragover'].forEach(function (name) {
+    card.addEventListener(name, function (e) {
+      e.preventDefault();
+      card.classList.add('sc-dragover');
+    });
+  });
+  ['dragleave', 'drop'].forEach(function (name) {
+    card.addEventListener(name, function () {
+      card.classList.remove('sc-dragover');
+    });
+  });
+})();
+</script>"""
 
 
 # --- the upload step -----------------------------------------------------------

@@ -705,7 +705,7 @@ def test_top_bar_and_step_headings(tmp_path):
     at.run()
 
     assert not at.exception
-    bar = next(m.value for m in at.markdown if 'class="sc-topbar"' in m.value)
+    bar = next(m.value for m in at.markdown if 'sc-topbar-inner' in m.value and not m.value.startswith("<style>"))
     assert "sc-logo" in bar and 'class="sc-brand">SkipCheck<' in bar
     for label in ("1 Load form", "2 Check meaning", "3 Run households", "4 Yes/No labels"):
         assert label in bar
@@ -726,7 +726,12 @@ def test_upload_step_drop_box_then_file_and_number_cards(tmp_path):
     text = "\n".join(page_text(fresh))
     assert "Drop your XLSForm here" in text
     assert ".xlsx · stays on your computer" in text
+    assert "sc-drop-icon" in text and "Upload a file" in text  # stacked in the box
     assert next(b for b in fresh.button if b.label == "Try the sample form")
+    assert len(fresh.get("file_uploader")) == 1  # the real file input is there
+    style = next(m.value for m in fresh.markdown if m.value.startswith("<style>"))
+    assert '.st-key-upload-card [data-testid="stFileUploader"]' in style
+    assert "opacity: 0" in style
 
     at, _form = make_page(tmp_path, step=1)
     at.run()
@@ -831,18 +836,43 @@ def test_yes_no_labels_step_banners_and_summary_line(tmp_path):
     )
 
 
-def test_page_style_covers_light_and_dark(tmp_path):
-    at, _form = make_page(tmp_path)
+def test_light_dark_switch_starts_light_and_keeps_place_and_data(tmp_path):
+    at, form = make_page(tmp_path, step=2)
+    answers = at.session_state["answers"]
+    answers["all_children_online"].verdict = "MEANING CHANGED"
     at.run()
 
     assert not at.exception
     style = next(m.value for m in at.markdown if m.value.startswith("<style>"))
-    assert "prefers-color-scheme: dark" in style  # unknown theme follows the screen
+    # light mode first, like the design mockup
+    assert "#f5f6fa" in style and "#0b0f17" not in style
+    assert "prefers-color-scheme" not in style
     assert "fonts.googleapis.com/css2?family=Inter" in style
-    assert "#f5f6fa" in style  # light page colour
-    assert "#0b0f17" in style  # dark page colour
-    assert ".sc-topbar" in style
     assert "border: 2px dashed" in style
+    assert "animation: sc-bg" in style  # slow gradient background
+    toggle = next(b for b in at.button if b.key == "theme-toggle")
+    assert toggle.label == "🌙"
+
+    toggle.click()
+    at.run()
+
+    assert not at.exception
+    style = next(m.value for m in at.markdown if m.value.startswith("<style>"))
+    assert "#0b0f17" in style and "#f5f6fa" not in style  # dark palette
+    assert next(b for b in at.button if b.key == "theme-toggle").label == "☀️"
+    # the user stays on the same step with the same data
+    assert at.session_state["step"] == 2
+    assert [h.value for h in at.header] == ["What does each language actually ask?"]
+    assert at.session_state["answers"]["all_children_online"].verdict == "MEANING CHANGED"
+    assert 'class="sc-row sc-row-flipped"' in next(
+        m.value for m in at.markdown if 'class="sc-table"' in m.value
+    )
+
+    next(b for b in at.button if b.key == "theme-toggle").click()
+    at.run()
+    assert not at.exception
+    style = next(m.value for m in at.markdown if m.value.startswith("<style>"))
+    assert "#f5f6fa" in style and "#0b0f17" not in style
 
 
 # --- step flow: locked pills, Back/Next, sample button, FAQ -------------------
@@ -851,7 +881,7 @@ def test_step_bar_locks_steps_not_ready_with_short_reasons(tmp_path):
     fresh = AppTest.from_file(str(APP), default_timeout=30)
     fresh.run()
     assert not fresh.exception
-    bar = next(m.value for m in fresh.markdown if 'class="sc-topbar"' in m.value)
+    bar = next(m.value for m in fresh.markdown if 'sc-topbar-inner' in m.value and not m.value.startswith("<style>"))
     assert "sc-pill-current" in bar
     assert bar.count("Load a form first") == 3  # steps 2, 3 and 4
     assert next(b for b in fresh.button if b.label == "Next").disabled
@@ -859,7 +889,7 @@ def test_step_bar_locks_steps_not_ready_with_short_reasons(tmp_path):
 
     at, _form = make_page(tmp_path, step=1)  # answers ready, nothing reviewed yet
     at.run()
-    bar = next(m.value for m in at.markdown if 'class="sc-topbar"' in m.value)
+    bar = next(m.value for m in at.markdown if 'sc-topbar-inner' in m.value and not m.value.startswith("<style>"))
     assert "Confirm the readings first" in bar
     assert "sc-pill-done" not in bar  # still on step 1
     assert not next(b for b in at.button if b.label == "Next").disabled
@@ -878,7 +908,7 @@ def test_back_and_next_buttons_walk_through_the_steps_one_at_a_time(tmp_path):
 
     # step 3 is greyed out until the readings are confirmed
     assert next(b for b in at.button if b.label == "Next").disabled
-    bar = next(m.value for m in at.markdown if 'class="sc-topbar"' in m.value)
+    bar = next(m.value for m in at.markdown if 'sc-topbar-inner' in m.value and not m.value.startswith("<style>"))
     assert "Confirm the readings first" in bar
     next(b for b in at.button if b.label == "Confirm").click()
     at.run()

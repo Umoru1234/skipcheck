@@ -4,7 +4,9 @@ import html
 from pathlib import Path
 
 from skipcheck.page_style import (
+    DRAG_SCRIPT,
     FAQ,
+    PALETTES,
     banner_html,
     confirmed_badge_html,
     file_card_html,
@@ -18,6 +20,7 @@ from skipcheck.page_style import (
     summary_line_html,
     table_badge,
     top_bar_html,
+    upload_box_html,
     verdict_badge,
 )
 
@@ -27,7 +30,7 @@ DE, PT = "Deutsch (de)", "Português (pt)"
 def test_top_bar_has_logo_name_and_step_pills():
     readiness = [None, None, "Check the meaning first", "Load a form first"]
     bar = top_bar_html(2, readiness)
-    assert 'class="sc-topbar"' in bar
+    assert 'class="sc-topbar-inner"' in bar
     assert "sc-logo" in bar and "<svg" in bar
     assert 'class="sc-brand">SkipCheck<' in bar
     for label in ("1 Load form", "2 Check meaning", "3 Run households", "4 Yes/No labels"):
@@ -223,10 +226,49 @@ def test_look_hides_streamlit_chrome_uses_inter_and_white_top_bar():
     assert "fonts.googleapis.com/css2?family=Inter" in css
     assert "max-width: 1100px" in css
     assert "border: 2px dashed" in css  # drop box
-    assert ".sc-topbar" in css and ".sc-pill-current" in css
+    assert ".st-key-topbar" in css and ".sc-pill-current" in css
     assert ".sc-banner-red" in css and ".sc-banner-yellow" in css
     assert ".sc-row-flipped" in css and ".sc-row-swapped" in css
     assert "transition:" in css and ".sc-number-card:hover" in css
+
+
+def test_upload_box_html_stacks_icon_title_sub_and_button():
+    box = upload_box_html()
+    assert "sc-drop-icon" in box and "<svg" in box
+    assert "Drop your XLSForm here" in box
+    assert ".xlsx · stays on your computer" in box
+    assert "sc-upload-btn" in box and "Upload a file" in box
+    # stacked in that order, one under another
+    order = [box.index(part) for part in ("sc-drop-icon", "sc-drop-title", "sc-drop-sub", "sc-upload-btn")]
+    assert order == sorted(order)
+    assert "Try the sample form" not in box  # the sample button sits outside
+
+
+def test_whole_upload_box_is_the_drop_area():
+    css = page_css("light")
+    assert '.st-key-upload-card [data-testid="stFileUploader"]' in css
+    assert "position: absolute; inset: 0" in css
+    assert "opacity: 0" in css  # Streamlit's own widget look is hidden
+    assert ".sc-dragover" in css and "border-color:" in css  # glows on drag/hover
+    assert "dragenter" in DRAG_SCRIPT and "dragover" in DRAG_SCRIPT
+    assert "sc-dragover" in DRAG_SCRIPT
+
+
+def test_motion_colour_and_highlighting_rules():
+    css = page_css("light")
+    assert "animation: sc-bg" in css and "@keyframes sc-bg" in css  # slow gradient shift
+    assert "@keyframes sc-fade-in" in css  # fade-in when a step opens
+    assert '[class*="st-key-step-content"]' in css
+    assert "border-left: 3px solid" in css  # accent edge on the current section
+    assert "sc-table tbody tr:hover td" in css  # rows light up on hover
+    assert "border-left: 3px solid" in css.split(".sc-table-wrap")[1].split("}")[0]
+    assert ".sc-pill-current" in css and "box-shadow" in css.split(".sc-pill-current")[1].split("}")[0]
+    assert "prefers-reduced-motion: reduce" in css
+    dark = page_css("dark")
+    assert "animation: sc-bg" in dark and "prefers-reduced-motion: reduce" in dark
+    # both themes carry their own colours for every part
+    for key in ("page_bg", "topbar_bg", "card_bg", "text", "accent", "red_text", "orange", "banner_red_bg", "banner_yellow_bg"):
+        assert key in PALETTES["light"] and key in PALETTES["dark"]
 
 
 def test_known_theme_uses_only_that_theme_and_unknown_follows_the_screen():

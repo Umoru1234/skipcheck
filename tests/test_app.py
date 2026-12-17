@@ -19,6 +19,7 @@ from skipcheck.meaning_check import (
     Answer,
     cache_key,
 )
+from skipcheck.page_style import FAQ
 from skipcheck.review import ReviewFile, fingerprint
 from skipcheck.simulation import UNTESTABLE_NOTE
 
@@ -707,7 +708,7 @@ def test_top_bar_and_step_headings(tmp_path):
     assert not at.exception
     bar = next(m.value for m in at.markdown if 'sc-topbar-inner' in m.value and not m.value.startswith("<style>"))
     assert "sc-logo" in bar and 'class="sc-brand">SkipCheck<' in bar
-    for label in ("1 Load form", "2 Check meaning", "3 Run households", "4 Yes/No labels"):
+    for label in ("Load form", "Check meaning", "Run households", "Yes/No labels"):
         assert label in bar
     assert "sc-pill-current" in bar
     assert not any('class="sc-hero"' in m.value for m in at.markdown)
@@ -997,3 +998,33 @@ def test_faq_at_the_bottom_is_an_accordion_with_a_footer(tmp_path):
     assert "Only yes/no questions are checked" in text
     footer = next(m.value for m in at.markdown if 'class="sc-footer"' in m.value)
     assert "never changed" in footer
+
+
+def test_next_reason_is_only_a_tooltip_and_no_text_on_page(tmp_path):
+    at, _form = make_page(tmp_path, step=2)  # step 3 is locked until confirmed
+    at.run()
+
+    assert not at.exception
+    next_button = next(b for b in at.button if b.label == "Next")
+    assert next_button.disabled
+    assert next_button.help == "Confirm the readings first"  # hover tooltip only
+    assert not any("Next:" in c.value for c in at.caption)
+    assert "Next: Confirm the readings first" not in "\n".join(page_text(at))
+
+
+def test_faq_expand_all_and_collapse_all(tmp_path):
+    at, _form = make_page(tmp_path)
+    at.run()
+    faq_questions = [question for question, _answer in FAQ]
+
+    next(b for b in at.button if b.label == "Expand all").click()
+    at.run()
+    assert not at.exception
+    faq = [e for e in at.expander if e.label in faq_questions]
+    assert len(faq) == 8 and all(e.proto.expanded for e in faq)
+
+    next(b for b in at.button if b.label == "Collapse all").click()
+    at.run()
+    assert not at.exception
+    faq = [e for e in at.expander if e.label in faq_questions]
+    assert len(faq) == 8 and all(not e.proto.expanded for e in faq)

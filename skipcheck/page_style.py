@@ -64,6 +64,8 @@ PALETTES = {
         "shadow_strong": "rgba(15, 23, 42, 0.13)",
         "grad_a": "#eaf2ff",
         "grad_b": "#fdf0f7",
+        "pill_from": "#3b82f6",
+        "pill_to": "#1d4ed8",
         "scheme": "light",
     },
     "dark": {
@@ -119,6 +121,8 @@ PALETTES = {
         "shadow_strong": "rgba(0, 0, 0, 0.5)",
         "grad_a": "#101b36",
         "grad_b": "#1a1030",
+        "pill_from": "#60a5fa",
+        "pill_to": "#818cf8",
         "scheme": "dark",
     },
 }
@@ -155,7 +159,7 @@ html, body, .stApp, .stApp p, .stApp h1, .stApp h2, .stApp h3, .stApp h4,
 }}
 [data-testid="stAppViewContainer"] {{ background: transparent; color: {p['text']}; }}
 .block-container {{
-  padding-top: 0 !important; padding-bottom: 2.5rem; max-width: 1100px; margin: 0 auto;
+  padding-top: 6rem !important; padding-bottom: 2.5rem; max-width: 1100px; margin: 0 auto;
 }}
 h1, h2, h3, h4 {{ letter-spacing: -0.02em; color: {p['text']}; }}
 .stApp h2 {{ font-size: 1.9rem; font-weight: 800; margin: 0.2rem 0 0.1rem 0; }}
@@ -169,13 +173,14 @@ h1, h2, h3, h4 {{ letter-spacing: -0.02em; color: {p['text']}; }}
   background: {p['panel_bg']}; color: {p['text']}; border-color: {p['border']};
 }}
 .st-key-topbar {{
-  position: relative; left: 50%; margin-left: -50vw; width: 100vw; box-sizing: border-box;
+  position: fixed; top: 0; left: 0; right: 0; width: 100%; z-index: 999;
   background: {p['topbar_bg']}; border-bottom: 1px solid {p['border']};
-  padding: 0.65rem 1.5rem; margin-bottom: 1.4rem;
-  box-shadow: 0 1px 3px {p['shadow']};
+  padding: 0.7rem 1.5rem; margin: 0;
+  box-shadow: 0 4px 20px {p['shadow']};
 }}
 .st-key-topbar [data-testid="stHorizontalBlock"] {{
   max-width: 1100px; margin: 0 auto; align-items: center; gap: 0.8rem;
+  width: 100%; padding-left: 5rem; padding-right: 5rem; box-sizing: border-box;
 }}
 .st-key-topbar .stButton button {{
   border-radius: 999px; padding: 0.3rem 0.7rem; background: {p['panel_bg']};
@@ -183,6 +188,7 @@ h1, h2, h3, h4 {{ letter-spacing: -0.02em; color: {p['text']}; }}
 }}
 .sc-topbar-inner {{
   display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
+  width: 100%;
 }}
 .sc-brand-wrap {{ display: flex; align-items: center; gap: 0.6rem; }}
 .sc-logo {{
@@ -191,18 +197,40 @@ h1, h2, h3, h4 {{ letter-spacing: -0.02em; color: {p['text']}; }}
   justify-content: center; flex: none;
 }}
 .sc-brand {{ font-weight: 800; font-size: 1.25rem; color: {p['text']}; letter-spacing: -0.02em; }}
-.sc-pills {{ display: flex; gap: 0.45rem; flex-wrap: wrap; }}
+.sc-pills {{ display: flex; align-items: center; gap: 0.4rem; flex-wrap: nowrap; }}
 .sc-pill {{
-  display: flex; flex-direction: column; padding: 0.35rem 0.85rem;
-  border-radius: 999px; font-weight: 600; font-size: 0.88rem; line-height: 1.2;
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem;
+  min-width: 7.5rem; padding: 0.5rem 0.8rem; box-sizing: border-box;
+  border-radius: 999px; font-weight: 600; font-size: 0.86rem; line-height: 1.2;
+  text-align: center; white-space: nowrap; border: 1px solid transparent;
   background: {p['locked_bg']}; color: {p['locked_text']};
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}}
+.sc-pill:hover {{ transform: translateY(-1px); }}
+.sc-pill-icon {{
+  display: inline-flex; width: 1.3rem; height: 1.3rem; align-items: center;
+  justify-content: center; border-radius: 999px; flex: none;
+  font-size: 0.78rem; font-weight: 800;
 }}
 .sc-pill-current {{
-  background: {p['accent']}; color: {p['accent_text']}; font-weight: 700;
-  box-shadow: 0 0 0 3px {p['accent_soft']}, 0 6px 16px {p['shadow_strong']};
+  background: linear-gradient(135deg, {p['pill_from']} 0%, {p['pill_to']} 100%);
+  color: {p['accent_text']}; font-weight: 700; border-color: transparent;
+  box-shadow: 0 0 0 4px {p['accent_soft']}, 0 8px 20px {p['shadow_strong']};
 }}
-.sc-pill-done {{ background: {p['done_bg']}; color: {p['done_text']}; }}
-.sc-pill-reason {{ font-size: 0.68rem; font-weight: 500; }}
+.sc-pill-current .sc-pill-icon {{ background: rgba(255, 255, 255, 0.22); color: {p['accent_text']}; }}
+.sc-pill-done {{
+  background: {p['done_bg']}; color: {p['done_text']}; border-color: {p['green_border']};
+}}
+.sc-pill-done .sc-pill-icon {{ background: {p['green_border']}; color: {p['done_text']}; }}
+.sc-pill-locked {{ background: {p['locked_bg']}; color: {p['locked_text']}; border-color: {p['locked_border']}; }}
+.sc-pill-next {{ background: {p['accent_soft']}; color: {p['accent_soft_text']}; border-color: transparent; }}
+.sc-pill-next .sc-pill-icon {{ background: rgba(255, 255, 255, 0.45); color: {p['accent_soft_text']}; }}
+.sc-pill-locked .sc-pill-icon {{ color: {p['locked_text']}; }}
+.sc-pill-link {{
+  display: inline-block; width: 0.85rem; height: 2px; border-radius: 2px;
+  background: {p['locked_border']}; flex: none;
+}}
+.sc-pill-reason {{ display: none; }}
 .sc-step-sub {{ color: {p['muted']}; font-size: 1.05rem; margin: -0.1rem 0 1.2rem 0; }}
 [class*="st-key-step-content"] {{
   animation: sc-fade-in 0.3s ease both;
@@ -217,6 +245,7 @@ div.stButton > button {{
   transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease,
     background 0.15s ease;
 }}
+div.stButton > button:disabled {{ opacity: 0.55; cursor: not-allowed; }}
 div.stButton > button:hover {{
   transform: translateY(-1px); box-shadow: 0 6px 16px {p['shadow_strong']};
   border-color: {p['accent']};
@@ -234,13 +263,21 @@ div[data-testid="stExpander"] details {{
 }}
 .st-key-upload-card {{
   position: relative; border: 2px dashed {p['locked_border']}; border-radius: 1.2rem;
-  background: {p['panel_bg']}; padding: 3.2rem 1.5rem 2.6rem 1.5rem;
+  background: {p['panel_bg']}; padding: 2.6rem 1.5rem;
   max-width: 900px; margin: 0.6rem auto 0.9rem auto; text-align: center;
-  min-height: 320px; display: flex; flex-direction: column; align-items: center;
+  min-height: 360px; display: flex; flex-direction: column; align-items: center;
   justify-content: center; cursor: pointer;
   box-shadow: 0 1px 2px {p['shadow']}, 0 8px 22px {p['shadow']};
   transition: border-color 0.2s ease, box-shadow 0.25s ease, transform 0.2s ease;
 }}
+.st-key-upload-card [data-testid="stMarkdownContainer"] {{
+  display: flex; justify-content: center; width: 100%;
+}}
+.sc-drop-stack {{
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 0.55rem; width: 100%; text-align: center;
+}}
+.st-key-upload-card div:has(> iframe) {{ display: none; }}
 .st-key-upload-card:hover, .st-key-upload-card:focus-within, .st-key-upload-card.sc-dragover {{
   border-color: {p['accent']}; transform: translateY(-2px);
   box-shadow: 0 0 0 6px {p['accent_soft']}, 0 16px 38px {p['shadow_strong']};
@@ -258,18 +295,30 @@ div[data-testid="stExpander"] details {{
 }}
 .st-key-upload-card [data-testid="stFileUploaderDropzoneInstructions"] {{ display: none; }}
 .sc-drop-icon {{
-  display: inline-flex; width: 3.6rem; height: 3.6rem; align-items: center;
+  display: inline-flex; width: 3.8rem; height: 3.8rem; align-items: center;
   justify-content: center; border-radius: 1rem; background: {p['accent_soft']};
-  color: {p['accent_soft_text']}; margin-bottom: 0.8rem;
+  color: {p['accent_soft_text']}; margin: 0;
 }}
-.sc-drop-title {{ font-size: 1.5rem; font-weight: 700; color: {p['text']}; }}
-.sc-drop-sub {{ font-size: 0.95rem; color: {p['muted']}; margin: 0.3rem 0 1.1rem 0; }}
+.sc-drop-title {{ font-size: 1.55rem; font-weight: 700; color: {p['text']}; margin: 0; }}
+.sc-drop-sub {{ font-size: 0.95rem; color: {p['muted']}; margin: 0; }}
 .sc-upload-btn {{
   display: inline-block; background: {p['accent']}; color: {p['accent_text']};
-  font-weight: 700; padding: 0.6rem 1.3rem; border-radius: 0.75rem;
-  box-shadow: 0 6px 16px {p['shadow']};
+  font-weight: 700; padding: 0.6rem 1.4rem; border-radius: 0.75rem;
+  box-shadow: 0 6px 16px {p['shadow']}; margin-top: 0.5rem;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
 }}
 .sc-sample-wrap {{ display: flex; justify-content: center; margin: 0.2rem 0 1rem 0; }}
+.st-key-try-sample div.stButton > button {{
+  background: transparent; color: {p['accent_soft_text']};
+  border: 1.5px solid {p['accent']}; border-radius: 999px;
+  padding: 0.55rem 1.25rem; font-weight: 700;
+}}
+.st-key-try-sample div.stButton > button:hover {{
+  background: {p['accent']}; color: {p['accent_text']};
+  border-color: {p['accent']};
+  transform: translateY(-2px); box-shadow: 0 10px 22px {p['shadow_strong']};
+}}
+.st-key-try-sample div.stButton > button:active {{ transform: translateY(0); }}
 .sc-file-card {{
   display: flex; align-items: center; gap: 0.9rem; max-width: 760px; margin: 0 auto 0.9rem auto;
   background: {p['card_bg']}; border: 1px solid {p['card_border']}; border-radius: 0.9rem;
@@ -363,6 +412,19 @@ div[data-testid="stExpander"] details {{
   box-shadow: 0 1px 2px {p['shadow']};
 }}
 .sc-faq-a {{ color: {p['muted']}; margin: 0; }}
+.st-key-faq-section [data-testid="stExpander"] details {{
+  background: {p['card_bg']}; border: 1px solid {p['card_border']};
+  border-left: 3px solid {p['card_border']}; border-radius: 0.9rem;
+  box-shadow: 0 1px 2px {p['shadow']}, 0 6px 18px {p['shadow']};
+  transition: background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease,
+    transform 0.18s ease;
+}}
+.st-key-faq-section [data-testid="stExpander"] details:hover {{
+  background: {p['accent_soft']}; border-left-color: {p['accent']};
+  transform: translateY(-1px); box-shadow: 0 10px 26px {p['shadow_strong']};
+}}
+.st-key-faq-section [data-testid="stExpander"] summary:hover {{ color: {p['accent_soft_text']}; }}
+.st-key-faq-section [data-testid="stExpander"] summary p {{ font-weight: 700; }}
 .sc-footer {{
   margin-top: 2.5rem; padding-top: 1.2rem; border-top: 1px solid {p['border']};
   text-align: center; color: {p['muted']}; font-size: 0.85rem;
@@ -398,6 +460,13 @@ def page_css(theme_type=None) -> str:
 
 STEP_NAMES = ["Load form", "Check meaning", "Run households", "Yes/No labels"]
 
+_LOCK_ICON = (
+    '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">'
+    '<rect x="4" y="11" width="16" height="10" rx="2"/>'
+    '<path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>'
+)
+
 _LOGO_ICON = (
     '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
     'stroke-width="3" stroke-linecap="round" stroke-linejoin="round">'
@@ -419,19 +488,23 @@ def top_bar_html(current: int, readiness) -> str:
         reason = readiness[number - 1]
         if number == current:
             css = "sc-pill sc-pill-current"
+            icon = str(number)
         elif reason is not None:
             css = "sc-pill sc-pill-locked"
+            icon = _LOCK_ICON
         elif number < current:
             css = "sc-pill sc-pill-done"
+            icon = "✓"
         else:
-            css = "sc-pill sc-pill-locked"
-        reason_html = (
-            f'<span class="sc-pill-reason">{html.escape(reason)}</span>'
-            if reason
-            else ""
-        )
+            css = "sc-pill sc-pill-next"
+            icon = str(number)
+        title = f' title="{html.escape(reason)}"' if reason else ""
+        if number > 1:
+            pills.append('<span class="sc-pill-link"></span>')
         pills.append(
-            f'<span class="{css}">{number} {html.escape(name)}{reason_html}</span>'
+            f'<span class="{css}"{title}>'
+            f'<span class="sc-pill-icon">{icon}</span>'
+            f'<span class="sc-pill-label">{html.escape(name)}</span></span>'
         )
     return (
         '<div class="sc-topbar-inner">'
@@ -455,10 +528,12 @@ def upload_box_html() -> str:
     line and an upload button, stacked and centred.  The real file input
     is laid invisibly over the whole box by the page."""
     return (
+        '<div class="sc-drop-stack">'
         f'<div class="sc-drop-icon">{_UPLOAD_ICON}</div>'
         '<div class="sc-drop-title">Drop your XLSForm here</div>'
         '<div class="sc-drop-sub">.xlsx · stays on your computer</div>'
         '<div class="sc-upload-btn">Upload a file</div>'
+        "</div>"
     )
 
 

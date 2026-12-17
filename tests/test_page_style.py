@@ -33,7 +33,7 @@ def test_top_bar_has_logo_name_and_step_pills():
     assert 'class="sc-topbar-inner"' in bar
     assert "sc-logo" in bar and "<svg" in bar
     assert 'class="sc-brand">SkipCheck<' in bar
-    for label in ("1 Load form", "2 Check meaning", "3 Run households", "4 Yes/No labels"):
+    for label in ("Load form", "Check meaning", "Run households", "Yes/No labels"):
         assert label in bar
     assert "sc-pill-done" in bar  # step 1 finished
     assert "sc-pill-current" in bar  # step 2 is where we are
@@ -280,3 +280,47 @@ def test_known_theme_uses_only_that_theme_and_unknown_follows_the_screen():
     unknown = page_css(None)
     assert "prefers-color-scheme: dark" in unknown
     assert "#f5f6fa" in unknown and "#0b0f17" in unknown
+
+
+def test_pills_have_icons_tooltips_and_connecting_lines():
+    bar = top_bar_html(2, [None, None, "Check the meaning first", "Load a form first"])
+    assert bar.count('class="sc-pill-link"') == 3  # a short line between the pills
+    assert "✓" in bar  # done step shows a tick
+    assert "<svg" in bar  # locked steps show a lock icon
+    assert 'title="Check the meaning first"' in bar
+    assert 'title="Load a form first"' in bar
+    css = page_css("light")
+    current = css.split(".sc-pill-current {")[1].split("}")[0]
+    assert "linear-gradient(135deg" in current and "box-shadow" in current  # glow
+    assert ".sc-pill-link" in css and ".sc-pill-done" in css and ".sc-pill-locked" in css
+
+
+def test_top_bar_is_full_width_fixed_with_shadow():
+    css = page_css("light")
+    block = css.split(".st-key-topbar {")[1].split("}")[0]
+    assert "position: fixed" in block and "left: 0" in block and "right: 0" in block
+    assert "box-shadow" in block
+    inner = css.split('.st-key-topbar [data-testid="stHorizontalBlock"] {')[1].split("}")[0]
+    assert "max-width: 1100px" in inner  # lines up with the page content below
+    assert "padding-left: 5rem" in inner and "padding-right: 5rem" in inner
+
+
+def test_upload_box_centres_its_stack_and_sample_button_style():
+    css = page_css("light")
+    block = css.split(".st-key-upload-card {")[1].split("}")[0]
+    assert "align-items: center" in block and "justify-content: center" in block
+    assert ".sc-drop-stack" in css
+    assert 'class="sc-drop-stack"' in upload_box_html()
+    sample = css.split(".st-key-try-sample div.stButton > button {")[1].split("}")[0]
+    assert "border: 1.5px solid" in sample and "border-radius: 999px" in sample
+    hover = css.split(".st-key-try-sample div.stButton > button:hover {")[1].split("}")[0]
+    assert "background:" in hover and "translateY" in hover
+
+
+def test_faq_cards_have_shadow_rounded_corners_and_accent_hover():
+    css = page_css("light")
+    block = css.split('.st-key-faq-section [data-testid="stExpander"] details {')[1].split("}")[0]
+    assert "box-shadow" in block and "border-radius" in block
+    assert "border-left: 3px solid" in block
+    hover = css.split('.st-key-faq-section [data-testid="stExpander"] details:hover {')[1].split("}")[0]
+    assert "border-left-color" in hover and "background:" in hover

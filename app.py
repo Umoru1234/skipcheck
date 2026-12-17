@@ -15,7 +15,6 @@ import time
 from pathlib import Path
 
 import streamlit as st
-import streamlit.components.v1 as components
 
 from skipcheck.form_reader import read_form
 from skipcheck.label_check import (
@@ -131,16 +130,22 @@ with st.container(key="topbar"):
         st.session_state.theme = "dark" if theme == "light" else "light"
         st.rerun()
 
-nav_back, nav_next, nav_note = st.columns([1, 1, 5])
+nav_back, nav_next, _nav_spacer = st.columns([1, 1, 8])
 if nav_back.button("Back", disabled=step == 1, key="nav-back"):
     st.session_state.step = step - 1
     st.rerun()
-next_ready = step < 4 and readiness[step] is None
-if nav_next.button("Next", type="primary", disabled=not next_ready, key="nav-next"):
+next_reason = readiness[step] if step < 4 else None
+next_ready = step < 4 and next_reason is None
+# The reason a step is locked is shown as a tooltip on the Next button only.
+if nav_next.button(
+    "Next",
+    type="primary",
+    disabled=not next_ready,
+    key="nav-next",
+    help=next_reason if (step < 4 and next_reason is not None) else None,
+):
     st.session_state.step = step + 1
     st.rerun()
-if step < 4 and not next_ready:
-    nav_note.caption(f"Next: {readiness[step]}")
 
 
 # --- shared helpers -----------------------------------------------------------
@@ -257,9 +262,9 @@ if step == 1:
                         except Exception as error:  # a file that is not a usable XLSForm
                             st.session_state.pop("form", None)
                             st.error(f"That file could not be read as an XLSForm: {error}")
-                components.html(DRAG_SCRIPT, height=0)
+                st.iframe(DRAG_SCRIPT, height=1)
             sample_left, sample_mid, sample_right = st.columns([2, 1.5, 2])
-            if sample_mid.button("Try the sample form", key="try-sample"):
+            if sample_mid.button("Try the sample form", key="try-sample", icon="✨"):
                 try:
                     load_form(SAMPLE_FORM.read_bytes(), SAMPLE_FORM.name)
                     st.rerun()
@@ -397,6 +402,8 @@ if step == 2:
                     f"({checker.requests_made} Gemini {requests_word}: "
                     f"{asked} asked Gemini, {saved} from saved answers)."
                 )
+                # Redraw so the top bar, Next button and table use the new answers.
+                st.rerun()
 
         if st.session_state.get("last_run_text"):
             st.caption(st.session_state.last_run_text)
@@ -718,8 +725,18 @@ if step == 4:
 # --- FAQ at the bottom of the page, and a simple footer -----------------------
 
 st.markdown("---")
-st.subheader("Frequently asked questions")
-for question, answer in FAQ:
-    with st.expander(question, expanded=False):
-        st.markdown(answer)
+with st.container(key="faq-section"):
+    st.subheader("Frequently asked questions")
+    if "faq_open" not in st.session_state:
+        st.session_state.faq_open = [False] * len(FAQ)
+    expand_col, collapse_col, _faq_spacer = st.columns([1.3, 1.3, 6])
+    if expand_col.button("Expand all", key="faq-expand-all"):
+        st.session_state.faq_open = [True] * len(FAQ)
+        st.rerun()
+    if collapse_col.button("Collapse all", key="faq-collapse-all"):
+        st.session_state.faq_open = [False] * len(FAQ)
+        st.rerun()
+    for index, (question, answer) in enumerate(FAQ):
+        with st.expander(question, expanded=st.session_state.faq_open[index]):
+            st.markdown(answer)
 st.markdown(footer_html(), unsafe_allow_html=True)

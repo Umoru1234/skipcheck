@@ -91,3 +91,7 @@ gemini_cache.json
 
 # Decisions for forms uploaded to the web page that aren't in the project
 reviews/
+
+# Answer keys and reference material (never publish)
+*answer-key*
+design_ref/

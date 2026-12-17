@@ -4,6 +4,7 @@ The page's state is seeded directly, so no upload and no Gemini are needed.
 """
 
 import json
+import re
 import threading
 import time
 from pathlib import Path
@@ -232,6 +233,22 @@ def reply_json(languages, verdict, example_answers=None):
     return json.dumps(data)
 
 
+def batch_reply_for(
+    prompt, verdict="SAME MEANING", example_answers=None, languages=(EN, FR),
+    overrides=None,
+):
+    """A batch reply with one valid entry per question named in the prompt."""
+    overrides = overrides or {}
+    answers = {}
+    for name in re.findall(r"^Question name: (.+)$", prompt, flags=re.M):
+        if name in overrides:
+            if overrides[name] is not None:  # None leaves it out of the reply
+                answers[name] = overrides[name]
+        else:
+            answers[name] = json.loads(reply_json(languages, verdict, example_answers))
+    return json.dumps({"answers": answers})
+
+
 def seed_old_cache(cache_file, form, target, replies=None):
     """Saved answers from before example answers existed.
 
@@ -280,15 +297,19 @@ class HangingModels:
 
 
 class ReplyingModels:
-    """Stands in for Gemini's endpoint: always returns one valid answer."""
+    """Stands in for Gemini's endpoint: returns one valid batch answer."""
 
-    def __init__(self, text):
-        self.text = text
+    def __init__(self, reply):
+        self.reply = reply
         self.calls = 0
+        self.prompts = []
 
     def generate_content(self, **kwargs):
         self.calls += 1
-        return type("Reply", (), {"text": self.text})()
+        prompt = kwargs.get("contents", "")
+        self.prompts.append(prompt)
+        text = self.reply(prompt) if callable(self.reply) else self.reply
+        return type("Reply", (), {"text": text})()
 
 
 def patch_gemini(monkeypatch, models, cache_file, timeout_seconds=0.05):
@@ -463,7 +484,9 @@ def test_run_line_counts_asked_and_saved_answers_and_stays_on_the_page(
 ):
     form = read_form(SAMPLE)
     models = ReplyingModels(
-        reply_json(form.languages, "MEANING CHANGED", {EN: "no", FR: "yes"})
+        lambda prompt: batch_reply_for(
+            prompt, "MEANING CHANGED", {EN: "no", FR: "yes"}
+        )
     )
     at, cache_file = page_for(form, tmp_path, "all_children_online")
     patch_gemini(monkeypatch, models, cache_file)
@@ -478,12 +501,64 @@ def test_run_line_counts_asked_and_saved_answers_and_stays_on_the_page(
     assert line == (
         "Checked 8 questions in "
         + line.split(" in ", 1)[1].split(" seconds", 1)[0]
-        + " seconds (1 asked Gemini, 7 from saved answers)."
+        + " seconds (1 Gemini request: 1 asked Gemini, 7 from saved answers)."
     )
 
     at.run()  # a later redraw keeps the line
     assert not at.exception
     assert any(c.value == line for c in at.caption)
+
+
+def test_page_asks_gemini_for_all_new_questions_in_one_request(
+    tmp_path, monkeypatch
+):
+    form = read_form(SAMPLE)
+    models = ReplyingModels(lambda prompt: batch_reply_for(prompt, "SAME MEANING"))
+    cache_file = tmp_path / "cache.json"
+    at = AppTest.from_file(str(APP), default_timeout=30)
+    at.session_state["form"] = form
+    at.session_state["review"] = ReviewFile(tmp_path / "form.review.json")
+    at.session_state["answers"] = {}
+    at.session_state["form_digest"] = "seeded by the test"
+    patch_gemini(monkeypatch, models, cache_file)
+
+    at.run()
+    press_run_meaning_check(at)
+
+    assert not at.exception
+    assert models.calls == 1  # all 8 questions of the sample form in one request
+    names = re.findall(r"^Question name: (.+)$", models.prompts[0], flags=re.M)
+    assert len(names) == 8
+    assert len(at.session_state["answers"]) == 8
+    line = next(c.value for c in at.caption if c.value.startswith("Checked "))
+    assert "(1 Gemini request: 8 asked Gemini, 0 from saved answers)" in line
+
+
+def test_question_missing_from_batch_reply_is_the_only_one_checked_by_hand(
+    tmp_path, monkeypatch
+):
+    form = make_mixed_form(tmp_path)
+    every = json.loads(reply_json(form.languages, "MEANING CHANGED", {EN: "no", FR: "yes"}))
+    every["readings"][EN]["quantity"] = "all"  # French stays "any"
+    models = ReplyingModels(
+        lambda prompt: batch_reply_for(
+            prompt, overrides={"q_every": every, "q_recent": None}  # q_recent left out
+        )
+    )
+    at, cache_file = page_for(form, tmp_path, ["q_every", "q_recent"])
+    patch_gemini(monkeypatch, models, cache_file)
+
+    at.run()
+    press_run_meaning_check(at)
+
+    assert not at.exception
+    assert models.calls == 1  # no extra call for the missing question
+    answers = at.session_state["answers"]
+    assert answers["q_every"].verdict == "MEANING CHANGED"
+    assert answers["q_recent"].verdict == "NEEDS A PERSON TO DECIDE"
+    text = "\n".join(page_text(at))
+    assert "1 problem found" in text  # q_every was still tested and counted
+    assert f"q_recent: {UNTESTABLE_NOTE}" in text  # only q_recent by hand
 
 
 def test_dropped_connection_on_made_up_form_leaves_question_untestable(
@@ -510,7 +585,9 @@ def test_missing_example_answers_are_asked_for_when_the_button_is_pressed(
 ):
     form = make_timeframe_form(tmp_path)
     models = ReplyingModels(
-        reply_json(form.languages, "MEANING CHANGED", {EN: "no", FR: "yes"})
+        lambda prompt: batch_reply_for(
+            prompt, "MEANING CHANGED", {EN: "no", FR: "yes"}
+        )
     )
     at, cache_file = page_for(form, tmp_path, "sold_produce")
     patch_gemini(monkeypatch, models, cache_file)
@@ -524,6 +601,8 @@ def test_missing_example_answers_are_asked_for_when_the_button_is_pressed(
 
     assert not at.exception
     assert models.calls == 1  # asked again for the one old answer only
+    names = re.findall(r"^Question name: (.+)$", models.prompts[0], flags=re.M)
+    assert names == ["sold_produce"]
     assert at.session_state["gemini_unreachable"] == []
     answer = at.session_state["answers"]["sold_produce"]
     assert answer.example_answers == {EN: "no", FR: "yes"}

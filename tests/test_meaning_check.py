@@ -4,6 +4,7 @@ These tests only use saved example answers; they never call Gemini.
 """
 
 import json
+import re
 import threading
 import time
 from pathlib import Path
@@ -40,15 +41,35 @@ def make_question(name="all_children_online", labels=None):
 
 
 class FakeClient:
-    """Stands in for Gemini; counts how many times it was asked."""
+    """Stands in for Gemini; counts requests and keeps the prompts sent."""
 
     def __init__(self, reply):
         self.reply = reply
         self.calls = 0
+        self.prompts = []
 
     def ask(self, prompt):
         self.calls += 1
-        return self.reply
+        self.prompts.append(prompt)
+        return self.reply(prompt) if callable(self.reply) else self.reply
+
+
+def prompt_question_names(prompt):
+    return re.findall(r"^Question name: (.+)$", prompt, flags=re.M)
+
+
+def batch_reply_for(prompt, example_answers=None, verdict="SAME MEANING"):
+    """A batch reply with one valid entry per question named in the prompt."""
+    answers = {}
+    for name in prompt_question_names(prompt):
+        data = json.loads(example("missed_meal"))
+        data["verdict"] = verdict
+        if verdict == "MEANING CHANGED":
+            data["example_household"] = "A household that missed a meal."
+        if example_answers is not None:
+            data["example_answers"] = example_answers
+        answers[name] = data
+    return json.dumps({"answers": answers})
 
 
 def fake_client_factory(shared):
@@ -203,8 +224,8 @@ def _labels_for(number):
     }
 
 
-def test_check_many_checks_each_question_once_and_reuses_cache(tmp_path):
-    shared = {"reply": example("missed_meal")}
+def test_check_many_sends_all_questions_in_one_request_and_reuses_cache(tmp_path):
+    shared = {"reply": lambda prompt: batch_reply_for(prompt)}
     cache_file = tmp_path / "cache.json"
     questions = [
         make_question(f"q{i}", labels=_labels_for(i)) for i in range(4)
@@ -212,43 +233,150 @@ def test_check_many_checks_each_question_once_and_reuses_cache(tmp_path):
     pairs = [(question, {}) for question in questions]
 
     seen = []
-    results = MeaningChecker(
-        cache_file, make_client=fake_client_factory(shared)
-    ).check_many(pairs, on_result=lambda q, a: seen.append(q.name))
+    checker = MeaningChecker(cache_file, make_client=fake_client_factory(shared))
+    results = checker.check_many(pairs, on_result=lambda q, a: seen.append(q.name))
     assert set(results) == {question.name for question in questions}
     assert sorted(seen) == sorted(question.name for question in questions)
-    assert shared["client"].calls == 4
+    assert shared["client"].calls == 1  # all four questions in one request
+    assert checker.requests_made == 1
+    prompt = shared["client"].prompts[0]
+    for question in questions:
+        assert f"Question name: {question.name}" in prompt
+        assert results[question.name].verdict == "SAME MEANING"
+        assert results[question.name].from_cache is False
+
+    # each question is saved on its own, so only new or edited ones are sent
+    cache = json.loads(cache_file.read_text(encoding="utf-8"))
+    for question in questions:
+        assert cache_key(GEMINI_MODEL, question, {}) in cache
 
     again = MeaningChecker(cache_file, make_client=fake_client_factory(shared)).check_many(pairs)
     assert all(answer.from_cache for answer in again.values())
-    assert shared["client"].calls == 4  # no new calls
+    assert shared["client"].calls == 1  # no new request
 
 
-def test_check_many_never_exceeds_three_at_once(tmp_path):
-    tracker = {"active": 0, "peak": 0}
+def test_more_than_ten_questions_are_split_into_requests_of_at_most_ten(tmp_path):
+    client = FakeClient(lambda prompt: batch_reply_for(prompt))
+    questions = [
+        make_question(f"q{i}", labels=_labels_for(i)) for i in range(12)
+    ]
+    checker = MeaningChecker(tmp_path / "cache.json", make_client=lambda model: client)
+    results = checker.check_many([(question, {}) for question in questions])
 
-    class SlowClient:
-        def __init__(self, reply):
-            self.reply = reply
+    assert len(results) == 12
+    assert client.calls == 2
+    assert checker.requests_made == 2
+    for prompt in client.prompts:
+        assert 1 <= len(prompt_question_names(prompt)) <= 10
+
+
+def test_missing_example_answers_are_asked_for_in_the_same_request(tmp_path):
+    cache_file = tmp_path / "cache.json"
+    old_question = make_question("old_changed", labels=_labels_for(1))
+    new_question = make_question("brand_new", labels=_labels_for(2))
+    # old_changed has an old-shape saved answer with no example answers.
+    legacy_key = cache_key(GEMINI_MODEL, old_question, {}, shape=LEGACY_JSON_SHAPE)
+    cache_file.write_text(
+        json.dumps({legacy_key: example("all_children_online")}), encoding="utf-8"
+    )
+
+    client = FakeClient(
+        lambda prompt: batch_reply_for(
+            prompt, example_answers={"English (en)": "no", "French (fr)": "yes"}
+        )
+    )
+    checker = MeaningChecker(cache_file, make_client=lambda model: client)
+    results = checker.check_many([(old_question, {}), (new_question, {})])
+
+    assert client.calls == 1  # the re-ask and the new question share one request
+    assert checker.requests_made == 1
+    names = prompt_question_names(client.prompts[0])
+    assert names == ["old_changed", "brand_new"]
+    for name in ("old_changed", "brand_new"):
+        assert results[name].example_answers == {
+            "English (en)": "no",
+            "French (fr)": "yes",
+        }
+        assert results[name].from_cache is False
+    cache = json.loads(cache_file.read_text(encoding="utf-8"))
+    assert cache_key(GEMINI_MODEL, old_question, {}) in cache
+
+
+def test_missing_or_broken_question_in_reply_is_marked_check_by_hand(tmp_path):
+    good = make_question("good_one", labels=_labels_for(1))
+    missing = make_question("missing_one", labels=_labels_for(2))
+    broken = make_question("broken_one", labels=_labels_for(3))
+
+    def reply(prompt):
+        return json.dumps(
+            {
+                "answers": {
+                    "good_one": json.loads(example("missed_meal")),
+                    "broken_one": {"verdict": "PROBABLY FINE"},
+                }
+            }
+        )
+
+    client = FakeClient(reply)
+    cache_file = tmp_path / "cache.json"
+    checker = MeaningChecker(cache_file, make_client=lambda model: client)
+    results = checker.check_many([(good, {}), (missing, {}), (broken, {})])
+
+    assert client.calls == 1  # no extra calls for the bad ones
+    assert results["good_one"].verdict == "SAME MEANING"
+    assert results["good_one"].from_cache is False
+    for name in ("missing_one", "broken_one"):
+        assert results[name].verdict == "NEEDS A PERSON TO DECIDE"
+        assert results[name].readings == {}
+        assert "missing or not a complete valid answer" in results[name].note
+
+    # only the good one is saved; the bad ones are asked again next run
+    cache = json.loads(cache_file.read_text(encoding="utf-8"))
+    assert cache_key(GEMINI_MODEL, good, {}) in cache
+    assert cache_key(GEMINI_MODEL, missing, {}) not in cache
+    assert cache_key(GEMINI_MODEL, broken, {}) not in cache
+
+    calls_before = client.calls
+    again = MeaningChecker(cache_file, make_client=lambda model: client).check_many(
+        [(good, {}), (missing, {}), (broken, {})]
+    )
+    assert client.calls == calls_before + 1  # one request for the two bad ones
+    assert again["good_one"].from_cache is True
+
+
+def test_a_failed_request_skips_the_rest_of_the_run_and_keeps_saved_answers(
+    tmp_path,
+):
+    class DownClient:
+        def __init__(self):
             self.calls = 0
 
         def ask(self, prompt):
             self.calls += 1
-            tracker["active"] += 1
-            tracker["peak"] = max(tracker["peak"], tracker["active"])
-            time.sleep(0.05)
-            tracker["active"] -= 1
-            return self.reply
+            raise GeminiUnavailable(
+                "Gemini couldn't be reached: the connection dropped or timed out."
+            )
 
-    client = SlowClient(example("missed_meal"))
+    cache_file = tmp_path / "cache.json"
     questions = [
-        make_question(f"q{i}", labels=_labels_for(100 + i)) for i in range(5)
+        make_question(f"q{i}", labels=_labels_for(i)) for i in range(12)
     ]
-    results = MeaningChecker(
-        tmp_path / "cache.json", make_client=lambda model: client
-    ).check_many([(question, {}) for question in questions], max_workers=3)
-    assert len(results) == 5
-    assert tracker["peak"] <= 3
+    legacy_key = cache_key(GEMINI_MODEL, questions[0], {}, shape=LEGACY_JSON_SHAPE)
+    cache_file.write_text(
+        json.dumps({legacy_key: example("all_children_online")}), encoding="utf-8"
+    )
+
+    client = DownClient()
+    checker = MeaningChecker(cache_file, make_client=lambda model: client)
+    results = checker.check_many([(question, {}) for question in questions])
+
+    assert client.calls == 1  # one failed request; the rest of the run skips Gemini
+    assert checker.requests_made == 1
+    assert checker.failure
+    assert set(checker.unreachable) == {question.name for question in questions}
+    assert results["q0"].verdict == "MEANING CHANGED"  # old saved answer kept
+    assert results["q0"].from_cache is True
+    assert "q1" not in results
 
 
 # --- rate limits wait and retry ------------------------------------------------
@@ -275,6 +403,46 @@ def test_rate_limit_waits_and_retries_instead_of_failing(monkeypatch):
     client = GeminiClient(GEMINI_MODEL, "not-a-real-key")
     assert client.ask("hello", wait_seconds=0) == "fine"
     assert calls["n"] == 2
+
+
+def test_daily_quota_429_fails_at_once_with_the_reset_time(monkeypatch):
+    from google import genai
+    from google.genai.errors import ClientError
+
+    calls = {"n": 0}
+
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            calls["n"] += 1
+            raise ClientError(
+                429,
+                {
+                    "error": {
+                        "message": (
+                            "Quota exceeded for metric: generate_content_"
+                            "free_tier_requests, limit: 20, model: gemini-3.6-flash, "
+                            "description: Generate content requests per day limit "
+                            "exceeded on Free Tier. Please retry in 20h58m37s. "
+                            "'retryDelay': '75517s'"
+                        )
+                    }
+                },
+                None,
+            )
+
+    class FakeGenai:
+        models = FakeModels()
+
+    monkeypatch.setattr(genai, "Client", lambda **kwargs: FakeGenai())
+    client = GeminiClient(GEMINI_MODEL, "not-a-real-key")
+    started = time.monotonic()
+    with pytest.raises(GeminiUnavailable) as caught:
+        client.ask("hello", wait_seconds=0)
+    assert time.monotonic() - started < 1  # no waiting and retrying
+    assert calls["n"] == 1
+    message = str(caught.value)
+    assert "free daily limit is used up" in message
+    assert "20 hours 58 minutes" in message
 
 
 # --- dropped connections wait and retry ----------------------------------------

@@ -97,7 +97,8 @@ st.table(rows)
 st.header("Meaning check")
 st.caption(
     "Saved Gemini answers are reused, so questions already checked cost nothing; "
-    "only new or edited questions are sent to Gemini."
+    "only new or edited questions are sent to Gemini, all together in one "
+    "request (at most 10 questions per request)."
 )
 
 controlling = controlling_questions(form)
@@ -151,7 +152,6 @@ if st.button(
     started = time.monotonic()
     st.session_state.pop("last_run_text", None)
     finished = [0]
-    unreachable = []
 
     def show_progress(question, answer):
         finished[0] += 1
@@ -160,55 +160,38 @@ if st.button(
             text=f"Checked {question.name} ({finished[0]} of {len(pairs)})…",
         )
 
-    try:
-        # Up to three questions are asked at once; rate limits wait and retry.
-        results = checker.check_many(pairs, on_result=show_progress)
-        answers.update(results)
-        asked = sum(1 for answer in results.values() if not answer.from_cache)
-        saved = len(results) - asked
-        # Older saved answers have no example-household answers.  Ask Gemini
-        # again for those few questions now, with the progress bar showing,
-        # instead of while the Results section is being drawn.
-        needs_examples = [
-            (question, options)
-            for question, options in pairs
-            if (answer := answers.get(question.name)) is not None
-            and answer.verdict == "MEANING CHANGED"
-            and not answer.example_answers
-        ]
-        steps = len(pairs) + len(needs_examples)
-        for number, (question, options) in enumerate(needs_examples, 1):
-            progress.progress(
-                (len(pairs) + number - 1) / steps,
-                text=(
-                    f"Asking Gemini again for {question.name}'s example "
-                    f"household ({number} of {len(needs_examples)})…"
-                ),
-            )
-            try:
-                refreshed = checker.check(question, options, use_legacy=False)
-                if not refreshed.from_cache:
-                    # This question was counted as a saved answer a moment ago.
-                    if answers[question.name].from_cache:
-                        saved -= 1
-                    asked += 1
-                answers[question.name] = refreshed
-            except RuntimeError:
-                # Gemini could not be reached.  Keep the old answer; Results
-                # shows this question as untestable for now, never crashes.
-                unreachable.append(question.name)
+    def show_asking(count, number, total):
+        word = "question" if count == 1 else "questions"
+        progress.progress(
+            finished[0] / len(pairs),
+            text=f"Asking Gemini about {count} {word} (request {number} of {total})…",
+        )
+
+    # One Gemini request per form (split at 10 questions); saved answers and
+    # missing example-household answers are handled inside check_many.
+    results = checker.check_many(
+        pairs, on_result=show_progress, on_ask=show_asking
+    )
+    answers.update(results)
+    st.session_state.gemini_unreachable = list(checker.unreachable)
+    missing = [question.name for question in to_check if question.name not in answers]
+    if checker.failure and missing:
+        # Gemini could not be reached and some questions have no saved answer.
+        progress.empty()
+        st.error(checker.failure)
+    else:
         progress.progress(1.0, text="Meaning check finished.")
         elapsed = time.monotonic() - started
-        count = len(results)
+        count = len(pairs)
         word = "question" if count == 1 else "questions"
+        requests_word = "request" if checker.requests_made == 1 else "requests"
+        asked = sum(1 for answer in results.values() if not answer.from_cache)
+        saved = len(results) - asked
         st.session_state.last_run_text = (
             f"Checked {count} {word} in {elapsed:.1f} seconds "
-            f"({asked} asked Gemini, {saved} from saved answers)."
+            f"({checker.requests_made} Gemini {requests_word}: "
+            f"{asked} asked Gemini, {saved} from saved answers)."
         )
-    except RuntimeError as error:
-        progress.empty()
-        st.error(str(error))
-    st.session_state.gemini_unreachable = unreachable
 
 if st.session_state.get("last_run_text"):
     st.caption(st.session_state.last_run_text)

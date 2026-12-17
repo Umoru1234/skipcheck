@@ -60,6 +60,29 @@ JSON_SHAPE = """Answer as JSON only, in exactly this shape:
   "example_answers": {"<language name, exactly as written above>": "yes" | "no"}
 }"""
 
+# The same per-question answer, asked for as one reply covering a batch of
+# questions (one Gemini request per form, instead of one per question).
+BATCH_JSON_SHAPE = """Answer every question as JSON only, in exactly this shape:
+{
+  "answers": {
+    "<question name, exactly as written above>": {
+      "readings": {
+        "<language name, exactly as written above>": {
+          "who": "...",
+          "what": "...",
+          "quantity": "all" | "any" | "none" | "unclear",
+          "polarity": "positive" | "negative",
+          "time_frame": "...",
+          "deciding_words": {"who": "...", "what": "...", "quantity": "...", "polarity": "...", "time_frame": "..."}
+        }
+      },
+      "verdict": "SAME MEANING" | "MEANING CHANGED" | "NEEDS A PERSON TO DECIDE",
+      "example_household": "one example household, or an empty string",
+      "example_answers": {"<language name, exactly as written above>": "yes" | "no"}
+    }
+  }
+}"""
+
 # The shape answers were asked for before "example_answers" existed.  Cache
 # entries saved with it are still read; only a question that actually needs
 # example answers is asked again.
@@ -116,6 +139,29 @@ def build_prompt(question, options) -> str:
                 for code, labels in options.items()
             )
             lines.append(f"  {language}: {pairs}")
+    return "\n".join(lines)
+
+
+def build_batch_prompt(items) -> str:
+    """The fixed instruction plus every question in a batch.
+
+    "items" is a list of (question, options).  Each question's piece of the
+    reply is the same as the single-question reply, keyed by question name.
+    """
+    lines = [INSTRUCTION, "", BATCH_JSON_SHAPE, ""]
+    for question, options in items:
+        lines.append(f"Question name: {question.name}")
+        for language, label in question.labels.items():
+            lines.append(f"{language} label: {label}")
+        if options:
+            lines.append("Answer options:")
+            for language in question.labels:
+                pairs = ", ".join(
+                    f"{code} = {labels.get(language, '')}"
+                    for code, labels in options.items()
+                )
+                lines.append(f"  {language}: {pairs}")
+        lines.append("")
     return "\n".join(lines)
 
 
@@ -221,6 +267,33 @@ def parse_answer(text: str, languages):
     return data
 
 
+def parse_batch_answer(text: str, items) -> dict:
+    """Return {question name: parsed answer} for every question in "items"
+    that has a complete valid answer in the batch reply.
+
+    Missing or broken questions are left out, so only those questions are
+    marked "check by hand"; the rest of the reply is still used.
+    """
+    try:
+        data = json.loads(_strip_code_fences(text))
+    except (json.JSONDecodeError, TypeError, AttributeError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    answers = data.get("answers", data)
+    if not isinstance(answers, dict):
+        return {}
+    found = {}
+    for question, _options in items:
+        entry = answers.get(question.name)
+        if not isinstance(entry, dict):
+            continue
+        parsed = parse_answer(json.dumps(entry), question.labels.keys())
+        if parsed is not None:
+            found[question.name] = parsed
+    return found
+
+
 # --- cache --------------------------------------------------------------------
 
 
@@ -290,8 +363,42 @@ def _is_connection_error(error) -> bool:
     return any(cls.__name__ in _CONNECTION_ERROR_NAMES for cls in type(error).__mro__)
 
 
+# How many questions go into one Gemini request.
+BATCH_SIZE = 10
+
 # No single Gemini call may wait longer than this.
 GEMINI_TIMEOUT_SECONDS = 30.0
+
+
+def _daily_limit_message(error):
+    """A plain message when a 429 means the free-tier daily limit is used
+    up, else None.  Waiting a few seconds cannot help, so it fails at once."""
+    text = str(error)
+    lowered = text.lower()
+    if "per day" not in lowered and "perday" not in lowered and "freetier" not in lowered:
+        return None
+    seconds = None
+    match = re.search(r"retryDelay['\":\s]+(\d+)s", text)
+    if match:
+        seconds = int(match.group(1))
+    else:
+        match = re.search(r"retry in (?:(\d+)h)?(?:(\d+)m)?", text)
+        if match and (match.group(1) or match.group(2)):
+            seconds = int(match.group(1) or 0) * 3600 + int(match.group(2) or 0) * 60
+    when = ""
+    if seconds is not None:
+        hours, minutes = divmod(max(1, seconds // 60), 60)
+        parts = []
+        if hours:
+            parts.append(f"{hours} hours")
+        if minutes:
+            parts.append(f"{minutes} minutes")
+        when = " It resets in about " + " ".join(parts) + "."
+    return (
+        "Gemini's free daily limit is used up (20 requests a day)."
+        f"{when} Nothing was saved, so running the same command again after "
+        "the reset costs nothing."
+    )
 
 
 def _call_with_time_limit(function, timeout_seconds):
@@ -364,10 +471,14 @@ class GeminiClient:
                 return response.text
             except APIError as error:
                 code = getattr(error, "code", None)
-                if code == 429 and attempt < retries:
-                    # Too many requests at once: wait and try again.
-                    time.sleep(wait_seconds)
-                    continue
+                if code == 429:
+                    daily = _daily_limit_message(error)
+                    if daily is not None:
+                        raise GeminiUnavailable(daily) from error
+                    if attempt < retries:
+                        # Too many requests at once: wait and try again.
+                        time.sleep(wait_seconds)
+                        continue
                 if code == 503:
                     raise GeminiUnavailable(
                         "Gemini's servers are busy right now (error 503). "
@@ -405,8 +516,13 @@ class MeaningChecker:
         self.cache = load_cache(self.cache_path)
         # Tests pass their own client factory; production uses Gemini.
         self._make_client = make_client or self._default_client
-        # check_many saves answers from several threads at once.
         self._lock = threading.Lock()
+        # Filled in by check_many for the screen: how many Gemini requests
+        # were made, which questions Gemini could not be reached for, and
+        # the plain error message when a request failed.
+        self.requests_made = 0
+        self.unreachable = []
+        self.failure = None
 
     def _lookup(self, question, options, use_legacy: bool = True):
         """Find a saved answer: the current key first, then the old key."""
@@ -429,19 +545,37 @@ class MeaningChecker:
             return answer
         return self._check_one(question, options, key)
 
-    def check_many(self, pairs, on_result=None, max_workers: int = 3) -> dict:
-        """Check several questions, at most max_workers at a time.
+    def check_many(self, pairs, on_result=None, on_ask=None) -> dict:
+        """Check several questions, sending Gemini as few requests as possible.
 
         "pairs" is a list of (question, options).  Cached answers are used
-        at once and never re-asked; new answers are saved as they arrive.
-        "on_result(question, answer)" is called in the calling thread each
-        time an answer is ready, so a screen can show progress.
+        at once and never re-asked.  New or edited questions, and older saved
+        answers that lack the example household's answers, all go to Gemini
+        together: one request per BATCH_SIZE questions.  Each question's
+        piece of the reply is saved on its own, so a broken or missing
+        question never spoils the others and is simply asked again next run.
+
+        "on_result(question, answer)" is called each time an answer is ready.
+        "on_ask(count, number, total)" is called before each Gemini request,
+        so a screen can say what is happening while it waits.
         """
+        self.requests_made = 0
+        self.unreachable = []
+        self.failure = None
         results = {}
         todo = []
         for question, options in pairs:
+            current_key = cache_key(self.model, question, options)
             answer, key = self._lookup(question, options)
-            if answer is not None:
+            # An older saved answer has no example-household answers; it is
+            # asked again in the same request as the new questions.
+            needs_examples = (
+                answer is not None
+                and current_key not in self.cache
+                and answer.verdict == "MEANING CHANGED"
+                and not answer.example_answers
+            )
+            if answer is not None and not needs_examples:
                 results[question.name] = answer
                 if on_result is not None:
                     on_result(question, answer)
@@ -450,20 +584,62 @@ class MeaningChecker:
         if not todo:
             return results
 
-        from concurrent.futures import ThreadPoolExecutor, as_completed
-
-        with ThreadPoolExecutor(max_workers=min(max_workers, len(todo))) as pool:
-            futures = {
-                pool.submit(self._check_one, question, options, key): question
-                for question, options, key in todo
-            }
-            for future in as_completed(futures):
-                question = futures[future]
-                answer = future.result()
+        chunks = [
+            todo[start : start + BATCH_SIZE]
+            for start in range(0, len(todo), BATCH_SIZE)
+        ]
+        for number, chunk in enumerate(chunks, 1):
+            if self.failure is not None:
+                # Gemini already failed this run: skip it for the rest.
+                self._keep_old_answers(chunk, results, on_result)
+                continue
+            if on_ask is not None:
+                on_ask(len(chunk), number, len(chunks))
+            self.requests_made += 1
+            try:
+                client = self._make_client(self.model)
+                raw = client.ask(build_batch_prompt([(q, o) for q, o, _ in chunk]))
+            except RuntimeError as error:
+                self.failure = str(error)
+                self._keep_old_answers(chunk, results, on_result)
+                continue
+            parsed = parse_batch_answer(raw, [(q, o) for q, o, _ in chunk])
+            for question, _options, key in chunk:
+                entry = parsed.get(question.name)
+                if entry is None:
+                    # Missing or broken in the reply: check this one by hand,
+                    # and don't save it so a later run can ask again.
+                    answer = Answer(
+                        question.name,
+                        "NEEDS A PERSON TO DECIDE",
+                        {},
+                        "",
+                        "",
+                        False,
+                        "the model's reply for this question was missing or "
+                        "not a complete valid answer",
+                    )
+                else:
+                    raw_question = json.dumps(entry, ensure_ascii=False)
+                    with self._lock:
+                        self.cache[key] = raw_question
+                        save_cache(self.cache_path, self.cache)
+                    answer = self._answer_from(question, raw_question, from_cache=False)
                 results[question.name] = answer
                 if on_result is not None:
                     on_result(question, answer)
         return results
+
+    def _keep_old_answers(self, chunk, results, on_result):
+        """A request failed: questions that already had a saved answer keep
+        it, the rest have no answer; all of them are marked unreachable."""
+        for question, options, _key in chunk:
+            self.unreachable.append(question.name)
+            old, _key = self._lookup(question, options)
+            if old is not None and question.name not in results:
+                results[question.name] = old
+                if on_result is not None:
+                    on_result(question, old)
 
     def _check_one(self, question, options, key) -> Answer:
         client = self._make_client(self.model)

@@ -290,13 +290,56 @@ def _is_connection_error(error) -> bool:
     return any(cls.__name__ in _CONNECTION_ERROR_NAMES for cls in type(error).__mro__)
 
 
+# No single Gemini call may wait longer than this.
+GEMINI_TIMEOUT_SECONDS = 30.0
+
+
+def _call_with_time_limit(function, timeout_seconds):
+    """Run function() and wait at most timeout_seconds for its answer.
+
+    Raises TimeoutError when the call hangs, so a stuck request can never
+    freeze the page.  The stuck worker is a daemon thread, so it cannot
+    keep the program from exiting.
+    """
+    outcome = {}
+    done = threading.Event()
+
+    def run():
+        try:
+            outcome["value"] = function()
+        except BaseException as error:  # passed back to the caller below
+            outcome["error"] = error
+        finally:
+            done.set()
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    if not done.wait(timeout_seconds):
+        raise TimeoutError(
+            f"Gemini did not answer within {timeout_seconds:g} seconds"
+        )
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["value"]
+
+
 class GeminiClient:
     """A thin wrapper around one model on the google-genai library."""
 
-    def __init__(self, model: str, api_key: str):
+    def __init__(
+        self,
+        model: str,
+        api_key: str,
+        timeout_seconds: float = GEMINI_TIMEOUT_SECONDS,
+    ):
         from google import genai  # imported here so tests never need it
 
-        self._client = genai.Client(api_key=api_key)
+        self.timeout_seconds = timeout_seconds
+        self._client = genai.Client(
+            api_key=api_key,
+            # the library also cancels its own request after the limit
+            http_options={"timeout": int(timeout_seconds * 1000)},
+        )
         self._model = model
 
     def ask(
@@ -310,10 +353,13 @@ class GeminiClient:
 
         for attempt in range(1, retries + 1):
             try:
-                response = self._client.models.generate_content(
-                    model=self._model,
-                    contents=prompt,
-                    config={"response_mime_type": "application/json"},
+                response = _call_with_time_limit(
+                    lambda: self._client.models.generate_content(
+                        model=self._model,
+                        contents=prompt,
+                        config={"response_mime_type": "application/json"},
+                    ),
+                    self.timeout_seconds,
                 )
                 return response.text
             except APIError as error:

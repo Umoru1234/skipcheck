@@ -29,3 +29,5 @@
 ## 2026-12-17
 - Found by hand: a dropped Gemini connection crashed Results; fixed. Gemini calls now retry 3 times with a short wait on dropped connections and timeouts (not only 429). Missing example-household answers are asked again when "Run meaning check" is pressed, with the progress bar, not while Results is drawing. If Gemini still can't be reached, the question is shown as untestable ("The meaning changed in a way SkipCheck can't test automatically yet. Please check this one by hand.") with a small line that Gemini couldn't be reached and pressing Run meaning check again may fix it.
 - Tests: 99 pass, no Gemini calls (fake client that drops the connection, sample form and a made-up time-frame form).
+- Found by hand: a Gemini call hung with no time limit; fixed. Every Gemini call now has a 30-second limit (enforced both in our code and handed to the google-genai library); a timeout counts as a dropped connection, so it retries 3 times and then shows the check-by-hand message instead of hanging or crashing.
+- Tests: 103 pass, no Gemini calls (added a fake client that never answers).

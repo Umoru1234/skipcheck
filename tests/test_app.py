@@ -4,6 +4,8 @@ The page's state is seeded directly, so no upload and no Gemini are needed.
 """
 
 import json
+import threading
+import time
 from pathlib import Path
 
 from openpyxl import Workbook
@@ -210,6 +212,18 @@ class DisconnectingModels:
         )
 
 
+class HangingModels:
+    """Stands in for Gemini's endpoint: never answers at all."""
+
+    def __init__(self):
+        self.calls = 0
+        self.release = threading.Event()
+
+    def generate_content(self, **kwargs):
+        self.calls += 1
+        self.release.wait()  # hangs until the test lets go
+
+
 class ReplyingModels:
     """Stands in for Gemini's endpoint: always returns one valid answer."""
 
@@ -222,7 +236,7 @@ class ReplyingModels:
         return type("Reply", (), {"text": self.text})()
 
 
-def patch_gemini(monkeypatch, models, cache_file):
+def patch_gemini(monkeypatch, models, cache_file, timeout_seconds=0.05):
     """Point the page's meaning checker at a fake Gemini and a temp cache."""
     from google import genai
 
@@ -254,7 +268,11 @@ def patch_gemini(monkeypatch, models, cache_file):
                 cache_file,
                 model=model,
                 make_client=make_client
-                or (lambda m: NoWaitGemini(m, "not-a-real-key")),
+                or (
+                    lambda m: NoWaitGemini(
+                        m, "not-a-real-key", timeout_seconds=timeout_seconds
+                    )
+                ),
             )
 
     monkeypatch.setattr(genai, "Client", lambda **kwargs: FakeGenai())
@@ -308,6 +326,30 @@ def test_dropped_connection_never_crashes_results_on_sample_form(tmp_path, monke
     assert "Run meaning check again" in text
     # the old saved answer is kept, not thrown away
     assert at.session_state["answers"]["all_children_online"].example_answers == {}
+
+
+def test_gemini_call_that_never_answers_times_out_instead_of_hanging(
+    tmp_path, monkeypatch
+):
+    form = read_form(SAMPLE)
+    models = HangingModels()
+    at, cache_file = page_for(form, tmp_path, "all_children_online")
+    patch_gemini(monkeypatch, models, cache_file, timeout_seconds=0.05)
+
+    at.run()
+    started = time.monotonic()
+    press_run_meaning_check(at)
+    elapsed = time.monotonic() - started
+    models.release.set()  # let the stuck fake calls finish
+
+    assert not at.exception
+    assert elapsed < 10  # it gave up instead of hanging
+    assert models.calls == 3  # three tries, each cut off at the time limit
+    assert at.session_state["gemini_unreachable"] == ["all_children_online"]
+    text = "\n".join(page_text(at))
+    assert UNTESTABLE_NOTE in text
+    assert "Gemini couldn't be reached" in text
+    assert "Run meaning check again" in text
 
 
 def test_dropped_connection_on_made_up_form_leaves_question_untestable(

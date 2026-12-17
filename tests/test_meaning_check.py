@@ -4,6 +4,7 @@ These tests only use saved example answers; they never call Gemini.
 """
 
 import json
+import threading
 import time
 from pathlib import Path
 
@@ -347,6 +348,63 @@ def test_timeout_also_retries(monkeypatch):
     client = GeminiClient(GEMINI_MODEL, "not-a-real-key")
     assert client.ask("hello", connection_wait_seconds=0) == "fine"
     assert calls["n"] == 2
+
+
+def test_call_that_never_answers_times_out_retries_and_gives_up(monkeypatch):
+    never = threading.Event()
+    calls = {"n": 0}
+
+    def generate():
+        calls["n"] += 1
+        never.wait()  # the fake endpoint never answers
+
+    _patch_genai(monkeypatch, generate)
+    client = GeminiClient(GEMINI_MODEL, "not-a-real-key", timeout_seconds=0.05)
+    started = time.monotonic()
+    with pytest.raises(GeminiUnavailable) as caught:
+        client.ask("hello", connection_wait_seconds=0)
+    elapsed = time.monotonic() - started
+    never.set()  # let the stuck fake calls finish
+
+    assert calls["n"] == 3  # three tries, each cut off at the time limit
+    assert elapsed < 5  # it gave up instead of hanging
+    assert "couldn't be reached" in str(caught.value)
+
+
+def test_call_that_hangs_once_is_retried_and_then_answers(monkeypatch):
+    never = threading.Event()
+    calls = {"n": 0}
+
+    def generate():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            never.wait()
+        return type("Reply", (), {"text": "fine"})()
+
+    _patch_genai(monkeypatch, generate)
+    client = GeminiClient(GEMINI_MODEL, "not-a-real-key", timeout_seconds=0.05)
+    assert client.ask("hello", connection_wait_seconds=0) == "fine"
+    never.set()
+    assert calls["n"] == 2
+
+
+def test_client_hands_the_time_limit_to_the_library(monkeypatch):
+    from google import genai
+
+    seen = {}
+
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            return type("Reply", (), {"text": "fine"})()
+
+    def fake_client(**kwargs):
+        seen.update(kwargs)
+        return type("FakeGenai", (), {"models": FakeModels()})()
+
+    monkeypatch.setattr(genai, "Client", fake_client)
+    client = GeminiClient(GEMINI_MODEL, "not-a-real-key")
+    assert client.timeout_seconds == 30.0
+    assert seen["http_options"] == {"timeout": 30000}
 
 
 def test_unexpected_errors_are_not_swallowed(monkeypatch):

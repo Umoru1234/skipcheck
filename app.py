@@ -16,30 +16,48 @@ import streamlit as st
 from skipcheck.form_reader import read_form
 from skipcheck.label_check import check_labels, controlling_questions
 from skipcheck.meaning_check import MeaningChecker
+from skipcheck.page_style import (
+    page_css,
+    problem_card_html,
+    total_html,
+    verdict_badge,
+)
 from skipcheck.review import ReviewFile, agree_with_pending, fingerprint, review_path_for_upload
 from skipcheck.simulation import (
     UNTESTABLE_NOTE,
     problem_total,
-    problem_total_text,
     results_breakdown,
     simulate,
     simulate_label_flips,
     unreviewed_text,
 )
-from simulate_households import label_routing_sentences, routing_sentences
 
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / "gemini_cache.json"
 
 st.set_page_config(page_title="SkipCheck", page_icon="🔎", layout="wide")
+
+
+def _theme_type():
+    """The theme Streamlit is showing the page in: "light", "dark" or None."""
+    try:
+        theme = st.context.theme
+        return theme.get("type") if isinstance(theme, dict) else None
+    except Exception:
+        return None
+
+
+st.markdown(f"<style>{page_css(_theme_type())}</style>", unsafe_allow_html=True)
 st.title("SkipCheck")
-st.caption(
-    "Checks a translated XLSForm survey for yes/no questions whose "
-    "translation changes which households are asked what."
+st.markdown(
+    '<p class="sc-tagline">It finds translated yes/no questions that send '
+    "households down the wrong path in multilingual surveys.</p>",
+    unsafe_allow_html=True,
 )
 
-# --- upload -------------------------------------------------------------------
+# --- 1. upload ----------------------------------------------------------------
 
+st.header("1. Upload")
 uploaded = st.file_uploader("Upload an XLSForm (.xlsx)", type=["xlsx"])
 
 if uploaded is not None:
@@ -71,9 +89,9 @@ if form is None:
     st.info("Upload an XLSForm to begin.")
     st.stop()
 
-# --- what is on the form ------------------------------------------------------
+# --- what is on the form (part of step 1) -------------------------------------
 
-st.header("Yes/no questions that control skip rules")
+st.subheader("Yes/no questions that control skip rules")
 st.write("Languages on this form: " + ", ".join(form.languages))
 
 reference = form.languages[0]
@@ -92,9 +110,9 @@ for question in controlling_questions(form):
     )
 st.table(rows)
 
-# --- meaning check ------------------------------------------------------------
+# --- 2. meaning check ---------------------------------------------------------
 
-st.header("Meaning check")
+st.header("2. Run meaning check")
 st.caption(
     "Saved Gemini answers are reused, so questions already checked cost nothing; "
     "only new or edited questions are sent to Gemini, all together in one "
@@ -200,9 +218,9 @@ answers = st.session_state.answers
 if not answers:
     st.stop()
 
-# --- review -------------------------------------------------------------------
+# --- 3. review ----------------------------------------------------------------
 
-st.header("Review the AI's verdicts")
+st.header("3. Review the AI's verdicts")
 st.caption(
     "Agree with the AI, or set the verdict yourself. Decisions are saved in "
     "the form's review file, shared with the terminal screen, so a later "
@@ -232,7 +250,14 @@ for question in form.yes_no_questions:
     status = "needs your review" if pending else decision.verdict
 
     with st.expander(f"{question.name} — {status}", expanded=pending or show_all):
-        st.markdown(f"**AI verdict: {answer.verdict}**")
+        st.markdown(
+            '<div class="sc-review-head">'
+            f'<span class="sc-qname">{question.name}</span>'
+            f"{verdict_badge(answer.verdict)}"
+            "</div>",
+            unsafe_allow_html=True,
+        )
+        evidence = []
         for language, reading in answer.readings.items():
             st.markdown(
                 f"**{language}:** {reading['who']} · {reading['what']} · "
@@ -245,7 +270,11 @@ for question in form.yes_no_questions:
                 if value
             )
             if words:
-                st.caption(f"quoted words: {words}")
+                evidence.append(f"**{language}:** quoted words: {words}")
+        if evidence:
+            with st.expander("Show evidence", expanded=False):
+                for line in evidence:
+                    st.markdown(line)
         if not answer.readings:
             st.caption(answer.note)
         if answer.example_household:
@@ -278,9 +307,9 @@ for question in form.yes_no_questions:
                 review.save()
                 st.rerun()
 
-# --- results ------------------------------------------------------------------
+# --- 4. results ---------------------------------------------------------------
 
-st.header("Results")
+st.header("4. Results")
 checked = {
     question.name
     for question in form.yes_no_questions
@@ -305,7 +334,6 @@ breakdown = results_breakdown(
     findings, simulate_label_flips(form, only=checked)
 )
 _, label_notes = check_labels(form)
-questions = {question.name: question for question in form.yes_no_questions}
 # Only questions that really ended as "check by hand" count as untested;
 # a question Gemini couldn't re-ask may still have been tested from its
 # readings, or counted as a label problem.
@@ -320,7 +348,39 @@ unreachable = [
     if name in check_by_hand
 ]
 
-st.subheader(problem_total_text(problem_total(breakdown)))
+def problem_cards(form, question_name, household):
+    """A card for every follow-up this household is asked in one language
+    and skipped in another."""
+    dependents = []
+    for dependency in form.dependencies:
+        if dependency.question == question_name and dependency.dependent not in dependents:
+            dependents.append(dependency.dependent)
+    cards = []
+    for dependent in dependents:
+        asked_in = [
+            language
+            for language in household.asked
+            if dependent in household.asked[language]
+        ]
+        skipped_in = [
+            language
+            for language in household.asked
+            if dependent not in household.asked[language]
+        ]
+        if asked_in and skipped_in:
+            cards.append(
+                problem_card_html(
+                    question_name,
+                    dependent,
+                    asked_in,
+                    skipped_in,
+                    household.description,
+                )
+            )
+    return cards
+
+
+st.markdown(total_html(problem_total(breakdown)), unsafe_allow_html=True)
 st.caption(
     "Counts households that get the wrong follow-up question: meaning flips "
     "and Yes/No answer label problems. Changes with nobody skipped, and "
@@ -342,18 +402,16 @@ if unreachable:
 if breakdown["meaning_flips"]:
     st.markdown("#### A household loses a follow-up question (meaning flipped)")
     for finding in breakdown["meaning_flips"]:
-        question = questions[finding.question]
         for household in finding.households:
-            for sentence in routing_sentences(form, question, household):
-                st.markdown(f"- {sentence}")
+            for card in problem_cards(form, finding.question, household):
+                st.markdown(card, unsafe_allow_html=True)
 
 if breakdown["label_problems"]:
     st.markdown("#### A household loses a follow-up question (Yes/No labels on wrong codes)")
     for finding in breakdown["label_problems"]:
-        question = questions[finding.question]
         for household in finding.households:
-            for sentence in label_routing_sentences(form, question, household):
-                st.markdown(f"- {sentence}")
+            for card in problem_cards(form, finding.question, household):
+                st.markdown(card, unsafe_allow_html=True)
 
 if breakdown["nobody_skipped"]:
     st.markdown("#### Meaning changed, nobody skipped")

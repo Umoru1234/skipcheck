@@ -377,6 +377,16 @@ def press_run_meaning_check(at):
     at.run()
 
 
+def problem_count_text(at):
+    """The big problem count at the top of Results, as plain words."""
+    for element in at.markdown:
+        if 'class="sc-total ' in element.value:
+            number = re.search(r'sc-total-number">(\d+)<', element.value).group(1)
+            word = re.search(r'sc-total-label">([^<]+)<', element.value).group(1)
+            return f"{number} {word}"
+    return ""
+
+
 def page_text(at):
     return (
         [m.value for m in at.markdown]
@@ -451,7 +461,7 @@ def test_reach_line_lists_only_questions_that_ended_check_by_hand(
     assert set(at.session_state["gemini_unreachable"]) == {"q_every", "q_recent"}
     # ...but q_every was still tested from its readings and counted.
     text = "\n".join(page_text(at))
-    assert "1 problem found" in text
+    assert problem_count_text(at) == "1 problem found"
     assert UNTESTABLE_NOTE in text
     reach = next(c.value for c in at.caption if "Gemini couldn't be reached" in c.value)
     assert "q_recent" in reach
@@ -472,7 +482,7 @@ def test_question_counted_as_a_problem_is_not_also_shown_as_check_by_hand(tmp_pa
 
     assert not at.exception
     text = "\n".join(page_text(at))
-    assert "1 problem found" in text
+    assert problem_count_text(at) == "1 problem found"
     # has_electricity is shown once, as the Yes/No label problem about light_source
     assert "Yes/No labels on wrong codes" in text
     assert "light_source" in text
@@ -557,7 +567,7 @@ def test_question_missing_from_batch_reply_is_the_only_one_checked_by_hand(
     assert answers["q_every"].verdict == "MEANING CHANGED"
     assert answers["q_recent"].verdict == "NEEDS A PERSON TO DECIDE"
     text = "\n".join(page_text(at))
-    assert "1 problem found" in text  # q_every was still tested and counted
+    assert problem_count_text(at) == "1 problem found"  # q_every still tested
     assert f"q_recent: {UNTESTABLE_NOTE}" in text  # only q_recent by hand
 
 
@@ -608,5 +618,90 @@ def test_missing_example_answers_are_asked_for_when_the_button_is_pressed(
     assert answer.example_answers == {EN: "no", FR: "yes"}
     text = "\n".join(page_text(at))
     assert "Gemini couldn't be reached" not in text
-    assert "1 problem found" in text
-    assert "sale_place in French (fr) but skips it in English (en)" in text
+    assert problem_count_text(at) == "1 problem found"
+    # the problem is a card: question in bold, follow-up, asked in, skipped in
+    assert "sold_produce" in text
+    assert "Loses follow-up: <b>sale_place</b>" in text
+    assert "Asked in: French (fr)" in text
+    assert "Skipped in: English (en)" in text
+
+
+# --- polished look for the demo (sample form, saved answers only) --------------
+
+def test_page_shows_title_plain_sentence_and_four_numbered_steps(tmp_path):
+    at, _form = make_page(tmp_path)
+    at.run()
+
+    assert not at.exception
+    assert at.title[0].value == "SkipCheck"
+    text = "\n".join(page_text(at))
+    assert (
+        "It finds translated yes/no questions that send households down the "
+        "wrong path in multilingual surveys."
+    ) in text
+    assert [h.value for h in at.header][:4] == [
+        "1. Upload",
+        "2. Run meaning check",
+        "3. Review the AI's verdicts",
+        "4. Results",
+    ]
+
+
+def test_review_shows_verdict_badges_and_evidence_closed_by_default(tmp_path):
+    at, _form = make_page(tmp_path)
+    answers = at.session_state["answers"]
+    answers["all_children_online"].verdict = "MEANING CHANGED"
+    answers["missed_meal"].verdict = "NEEDS A PERSON TO DECIDE"
+
+    at.run()
+
+    assert not at.exception
+    text = "\n".join(page_text(at))
+    assert 'sc-badge-changed">Meaning changed<' in text
+    assert 'sc-badge-same">Same meaning<' in text
+    assert 'sc-badge-person">Needs a person<' in text
+    evidence = [e for e in at.expander if e.label == "Show evidence"]
+    assert len(evidence) == 8
+    assert all(e.proto.expanded is False for e in evidence)
+    # the quoted words live inside the closed "Show evidence" expanders
+    assert any("quoted words:" in m.value for m in evidence[0].markdown)
+    assert not any("quoted words" in c.value for c in at.caption)
+
+
+def test_results_show_big_count_and_problem_cards(tmp_path):
+    at, _form = make_page(tmp_path)
+    answers = at.session_state["answers"]
+    target = answers["all_children_online"]
+    target.verdict = "MEANING CHANGED"
+    target.readings[EN]["quantity"] = "all"  # French stays "any"
+    target.example_answers = {}
+    at.session_state["review"].decide(
+        "all_children_online", "MEANING CHANGED", agreed=False, fingerprint_value="x"
+    )
+
+    at.run()
+
+    assert not at.exception
+    # one meaning flip (all_children_online) plus the sample form's one
+    # Yes/No label problem (has_electricity)
+    assert problem_count_text(at) == "2 problems found"
+    cards = [m.value for m in at.markdown if 'class="sc-card"' in m.value]
+    card = next(c for c in cards if ">all_children_online<" in c)
+    assert "Loses follow-up: <b>online_barriers</b>" in card
+    assert "Asked in: English (en)" in card
+    assert "Skipped in: French (fr)" in card
+    # the label problem gets the same card shape
+    label_card = next(c for c in cards if ">has_electricity<" in c)
+    assert "Loses follow-up: <b>light_source</b>" in label_card
+    assert "Asked in:" in label_card and "Skipped in:" in label_card
+
+
+def test_page_style_covers_light_and_dark(tmp_path):
+    at, _form = make_page(tmp_path)
+    at.run()
+
+    assert not at.exception
+    style = next(m.value for m in at.markdown if m.value.startswith("<style>"))
+    assert "prefers-color-scheme: dark" in style  # unknown theme follows the screen
+    assert "#ffffff" in style  # light card colour
+    assert "#1e2230" in style  # dark card colour

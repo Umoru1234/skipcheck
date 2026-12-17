@@ -138,7 +138,8 @@ _FONT = (
 def _css(p: dict) -> str:
     return f"""
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
-#MainMenu, footer, header[data-testid="stHeader"], [data-testid="stToolbar"] {{
+#MainMenu, footer, header[data-testid="stHeader"], [data-testid="stToolbar"],
+[data-testid="stHeaderActionElements"] {{
   display: none !important;
 }}
 html, body, .stApp, .stApp p, .stApp h1, .stApp h2, .stApp h3, .stApp h4,
@@ -487,6 +488,38 @@ div[data-testid="stExpander"] details {{
   color: {p['accent_soft_text']} !important;
 }}
 .st-key-faq-section [data-testid="stExpander"] summary p {{ font-weight: 700; }}
+.st-key-faq-section [data-testid="stHorizontalBlock"] {{ align-items: center; }}
+.st-key-faq-controls [data-testid="stHorizontalBlock"] {{
+  gap: 0 !important; justify-content: flex-end; flex-wrap: nowrap;
+}}
+.st-key-faq-controls [data-testid="stColumn"] {{
+  padding: 0 !important; flex: 0 0 auto !important; width: auto !important;
+}}
+.st-key-faq-controls .stButton {{ width: auto; }}
+.st-key-faq-controls div.stButton > button {{
+  border-radius: 0; border: 1px solid {p['accent']}; background: {p['card_bg']};
+  color: {p['accent_soft_text']}; font-weight: 600; font-size: 0.86rem;
+  padding: 0.35rem 0.9rem; min-height: 0; line-height: 1.3; box-shadow: none;
+  transform: none;
+}}
+.st-key-faq-controls [data-testid="stColumn"]:first-child button {{
+  border-radius: 999px 0 0 999px; border-right-width: 0;
+}}
+.st-key-faq-controls [data-testid="stColumn"]:last-child button {{
+  border-radius: 0 999px 999px 0;
+}}
+.st-key-faq-controls div.stButton > button:hover {{
+  background: {p['accent_soft']} !important; color: {p['accent_soft_text']} !important;
+  border-color: {p['accent']} !important; transform: none; box-shadow: none;
+}}
+/* the active half (primary) is highlighted */
+.st-key-faq-controls div.stButton > button[kind="primary"] {{
+  background: {p['accent_soft']} !important; color: {p['accent_soft_text']} !important;
+  border-color: {p['accent']} !important; font-weight: 700;
+}}
+.st-key-faq-controls div.stButton > button[kind="primary"] p {{
+  color: {p['accent_soft_text']} !important; font-weight: 700;
+}}
 .sc-footer {{
   margin-top: 2.5rem; padding-top: 1.2rem; border-top: 1px solid {p['border']};
   text-align: center; color: {p['muted']}; font-size: 0.85rem;

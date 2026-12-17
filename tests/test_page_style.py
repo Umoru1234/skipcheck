@@ -387,3 +387,19 @@ def test_primary_button_and_pill_icons_have_readable_contrast():
         assert "color:" in quote
         table_th = css.split(".sc-table th {")[1].split("}")[0]
         assert "color:" in table_th
+
+
+def test_faq_header_controls_are_a_joined_pill_and_heading_links_are_hidden():
+    for theme in ("light", "dark"):
+        css = page_css(theme)
+        # Streamlit's little link icon next to every heading is hidden
+        hide = css.split("#MainMenu")[1].split("}")[0]
+        assert '[data-testid="stHeaderActionElements"]' in hide
+        assert "display: none" in hide
+        joined = "\n".join(css.split(".st-key-faq-controls")[1:])
+        assert "justify-content: flex-end" in joined  # lined up with the FAQ cards' right edge
+        assert "flex: 0 0 auto" in joined  # halves only as wide as their text
+        assert "border-radius: 999px 0 0 999px" in joined
+        assert "border-radius: 0 999px 999px 0" in joined
+        active = joined.split('button[kind="primary"]')[1].split("}")[0]
+        assert "background:" in active and "color:" in active and "font-weight: 700" in active

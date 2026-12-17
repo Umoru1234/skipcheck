@@ -1068,3 +1068,26 @@ def test_change_a_verdict_labels_ai_and_user_badges_and_readable_note(tmp_path):
     assert any(
         "Your decision: Meaning changed (you changed it)" in s.value for s in at.success
     )
+
+
+def test_faq_header_has_title_left_and_active_half_highlighted(tmp_path):
+    at, _form = make_page(tmp_path)
+    at.run()
+    assert not at.exception
+    assert "Frequently asked questions" in [s.value for s in at.subheader]
+    buttons = {b.label: b for b in at.button if b.label in ("Expand all", "Collapse all")}
+    # everything is closed at first, so Collapse all is the active half
+    assert buttons["Collapse all"].proto.type == "primary"
+    assert buttons["Expand all"].proto.type == "tertiary"
+
+    buttons["Expand all"].click()
+    at.run()
+    assert not at.exception
+    buttons = {b.label: b for b in at.button if b.label in ("Expand all", "Collapse all")}
+    assert buttons["Expand all"].proto.type == "primary"
+    assert buttons["Collapse all"].proto.type == "tertiary"
+
+    buttons["Collapse all"].click()
+    at.run()
+    buttons = {b.label: b for b in at.button if b.label in ("Expand all", "Collapse all")}
+    assert buttons["Collapse all"].proto.type == "primary"

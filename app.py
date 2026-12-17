@@ -743,16 +743,32 @@ if step == 4:
 
 st.markdown("---")
 with st.container(key="faq-section"):
-    st.subheader("Frequently asked questions")
     if "faq_open" not in st.session_state:
         st.session_state.faq_open = [False] * len(FAQ)
-    expand_col, collapse_col, _faq_spacer = st.columns([1.3, 1.3, 6])
-    if expand_col.button("Expand all", key="faq-expand-all"):
-        st.session_state.faq_open = [True] * len(FAQ)
-        st.rerun()
-    if collapse_col.button("Collapse all", key="faq-collapse-all"):
-        st.session_state.faq_open = [False] * len(FAQ)
-        st.rerun()
+    all_open = all(st.session_state.faq_open)
+    all_closed = not any(st.session_state.faq_open)
+    title_col, control_col = st.columns([5, 3], vertical_alignment="center")
+    with title_col:
+        st.subheader("Frequently asked questions")
+    with control_col:
+        with st.container(key="faq-controls"):
+            expand_col, collapse_col = st.columns([1, 1])
+            with expand_col:
+                if st.button(
+                    "Expand all",
+                    key="faq-expand-all",
+                    type="primary" if all_open else "tertiary",
+                ):
+                    st.session_state.faq_open = [True] * len(FAQ)
+                    st.rerun()
+            with collapse_col:
+                if st.button(
+                    "Collapse all",
+                    key="faq-collapse-all",
+                    type="primary" if all_closed else "tertiary",
+                ):
+                    st.session_state.faq_open = [False] * len(FAQ)
+                    st.rerun()
     for index, (question, answer) in enumerate(FAQ):
         with st.expander(question, expanded=st.session_state.faq_open[index]):
             st.markdown(answer)

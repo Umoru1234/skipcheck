@@ -3,16 +3,25 @@
 The page's state is seeded directly, so no upload and no Gemini are needed.
 """
 
+import json
 from pathlib import Path
 
+from openpyxl import Workbook
 from streamlit.testing.v1 import AppTest
 
 from skipcheck.form_reader import read_form
-from skipcheck.meaning_check import Answer
+from skipcheck.meaning_check import (
+    GEMINI_MODEL,
+    LEGACY_JSON_SHAPE,
+    Answer,
+    cache_key,
+)
 from skipcheck.review import ReviewFile, fingerprint
+from skipcheck.simulation import UNTESTABLE_NOTE
 
 APP = Path(__file__).resolve().parents[1] / "app.py"
 SAMPLE = Path(__file__).resolve().parents[1] / "samples" / "sample_household.xlsx"
+EN, FR = "English (en)", "French (fr)"
 
 
 def seeded_answers(form):
@@ -109,3 +118,240 @@ def test_page_runs_clean_before_any_review(tmp_path):
     at.run()
     assert not at.exception
     assert at.title[0].value == "SkipCheck"
+
+
+# --- a dropped Gemini connection while pressing "Run meaning check" ------------
+
+def make_timeframe_form(tmp_path):
+    """A made-up form where only the time frame differs between languages."""
+    form = tmp_path / "timeframe.xlsx"
+    workbook = Workbook()
+    survey = workbook.active
+    survey.title = "survey"
+    survey.append(["type", "name", f"label::{EN}", f"label::{FR}", "relevant"])
+    survey.append(
+        [
+            "select_one yes_no",
+            "sold_produce",
+            "In the last 7 days, did your household sell any farm produce?",
+            "Récemment, votre ménage a-t-il vendu des produits de la ferme ?",
+            "",
+        ]
+    )
+    survey.append(
+        [
+            "text",
+            "sale_place",
+            "Where did you sell it?",
+            "Où l'avez-vous vendue ?",
+            "${sold_produce} = 'yes'",
+        ]
+    )
+    choices = workbook.create_sheet("choices")
+    choices.append(["list_name", "name", f"label::{EN}", f"label::{FR}"])
+    choices.append(["yes_no", "yes", "Yes", "Oui"])
+    choices.append(["yes_no", "no", "No", "Non"])
+    workbook.save(form)
+    return read_form(form)
+
+
+def reply_json(languages, verdict, example_answers=None):
+    readings = {
+        language: {
+            "who": "your household",
+            "what": "the thing",
+            "quantity": "any",
+            "polarity": "positive",
+            "time_frame": "now",
+            "deciding_words": {"who": "your household"},
+        }
+        for language in languages
+    }
+    data = {
+        "readings": readings,
+        "verdict": verdict,
+        "example_household": (
+            "A household that sold half its harvest two weeks ago."
+            if verdict == "MEANING CHANGED"
+            else ""
+        ),
+    }
+    if example_answers is not None:
+        data["example_answers"] = example_answers
+    return json.dumps(data)
+
+
+def seed_old_cache(cache_file, form, target):
+    """Saved answers from before example answers existed.
+
+    Only "target" has MEANING CHANGED; every other question is SAME MEANING.
+    """
+    entries = {}
+    for question in form.yes_no_questions:
+        options = form.choice_lists.get(question.choice_list, {})
+        verdict = "MEANING CHANGED" if question.name == target else "SAME MEANING"
+        key = cache_key(GEMINI_MODEL, question, options, shape=LEGACY_JSON_SHAPE)
+        entries[key] = reply_json(form.languages, verdict)
+    cache_file.write_text(json.dumps(entries), encoding="utf-8")
+
+
+class DisconnectingModels:
+    """Stands in for Gemini's endpoint: every call drops the connection."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def generate_content(self, **kwargs):
+        import httpx2
+
+        self.calls += 1
+        raise httpx2.RemoteProtocolError(
+            "Server disconnected without sending a response"
+        )
+
+
+class ReplyingModels:
+    """Stands in for Gemini's endpoint: always returns one valid answer."""
+
+    def __init__(self, text):
+        self.text = text
+        self.calls = 0
+
+    def generate_content(self, **kwargs):
+        self.calls += 1
+        return type("Reply", (), {"text": self.text})()
+
+
+def patch_gemini(monkeypatch, models, cache_file):
+    """Point the page's meaning checker at a fake Gemini and a temp cache."""
+    from google import genai
+
+    from skipcheck import meaning_check
+
+    class FakeGenai:
+        def __init__(self, **kwargs):
+            self.models = models
+
+    class NoWaitGemini(meaning_check.GeminiClient):
+        def ask(self, prompt, retries=3, wait_seconds=0.0, connection_wait_seconds=0.0):
+            return super().ask(
+                prompt,
+                retries=retries,
+                wait_seconds=wait_seconds,
+                connection_wait_seconds=connection_wait_seconds,
+            )
+
+    real_checker = meaning_check.MeaningChecker
+
+    class TempCacheChecker(real_checker):
+        def __init__(
+            self,
+            cache_path,
+            model=meaning_check.GEMINI_MODEL,
+            make_client=None,
+        ):
+            super().__init__(
+                cache_file,
+                model=model,
+                make_client=make_client
+                or (lambda m: NoWaitGemini(m, "not-a-real-key")),
+            )
+
+    monkeypatch.setattr(genai, "Client", lambda **kwargs: FakeGenai())
+    monkeypatch.setattr(meaning_check, "load_api_key", lambda path: "not-a-real-key")
+    monkeypatch.setattr(meaning_check, "MeaningChecker", TempCacheChecker)
+
+
+def page_for(form, tmp_path, target):
+    """The page with an old saved answer for every question, target changed."""
+    cache_file = tmp_path / "cache.json"
+    seed_old_cache(cache_file, form, target)
+    review = ReviewFile(tmp_path / "form.review.json")
+    review.decide(target, "MEANING CHANGED", agreed=False, fingerprint_value="x")
+    at = AppTest.from_file(str(APP), default_timeout=30)
+    at.session_state["form"] = form
+    at.session_state["review"] = review
+    at.session_state["answers"] = {}
+    at.session_state["form_digest"] = "seeded by the test"
+    return at, cache_file
+
+
+def press_run_meaning_check(at):
+    next(b for b in at.button if b.label == "Run meaning check").click()
+    at.run()
+
+
+def page_text(at):
+    return (
+        [m.value for m in at.markdown]
+        + [c.value for c in at.caption]
+        + [s.value for s in at.subheader]
+    )
+
+
+def test_dropped_connection_never_crashes_results_on_sample_form(tmp_path, monkeypatch):
+    form = read_form(SAMPLE)
+    models = DisconnectingModels()
+    at, cache_file = page_for(form, tmp_path, "all_children_online")
+    patch_gemini(monkeypatch, models, cache_file)
+
+    at.run()
+    assert not at.exception
+    press_run_meaning_check(at)
+
+    assert not at.exception
+    assert models.calls == 3  # three tries, then a plain message
+    assert at.session_state["gemini_unreachable"] == ["all_children_online"]
+    text = "\n".join(page_text(at))
+    assert UNTESTABLE_NOTE in text
+    assert "Gemini couldn't be reached" in text
+    assert "Run meaning check again" in text
+    # the old saved answer is kept, not thrown away
+    assert at.session_state["answers"]["all_children_online"].example_answers == {}
+
+
+def test_dropped_connection_on_made_up_form_leaves_question_untestable(
+    tmp_path, monkeypatch
+):
+    form = make_timeframe_form(tmp_path)
+    models = DisconnectingModels()
+    at, cache_file = page_for(form, tmp_path, "sold_produce")
+    patch_gemini(monkeypatch, models, cache_file)
+
+    at.run()
+    press_run_meaning_check(at)
+
+    assert not at.exception
+    assert models.calls == 3
+    assert at.session_state["gemini_unreachable"] == ["sold_produce"]
+    text = "\n".join(page_text(at))
+    assert UNTESTABLE_NOTE in text
+    assert "Gemini couldn't be reached" in text
+
+
+def test_missing_example_answers_are_asked_for_when_the_button_is_pressed(
+    tmp_path, monkeypatch
+):
+    form = make_timeframe_form(tmp_path)
+    models = ReplyingModels(
+        reply_json(form.languages, "MEANING CHANGED", {EN: "no", FR: "yes"})
+    )
+    at, cache_file = page_for(form, tmp_path, "sold_produce")
+    patch_gemini(monkeypatch, models, cache_file)
+
+    at.run()
+    assert not at.exception
+    assert "Results" not in [h.value for h in at.header]  # nothing drawn yet
+    assert models.calls == 0
+
+    press_run_meaning_check(at)
+
+    assert not at.exception
+    assert models.calls == 1  # asked again for the one old answer only
+    assert at.session_state["gemini_unreachable"] == []
+    answer = at.session_state["answers"]["sold_produce"]
+    assert answer.example_answers == {EN: "no", FR: "yes"}
+    text = "\n".join(page_text(at))
+    assert "Gemini couldn't be reached" not in text
+    assert "1 problem found" in text
+    assert "sale_place in French (fr) but skips it in English (en)" in text

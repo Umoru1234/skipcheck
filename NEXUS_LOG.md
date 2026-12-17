@@ -25,3 +25,7 @@
 - Bug found by hand and fixed: pressing "Agree with all" crashed with NameError (review was loaded after the button); now loaded first, and a Streamlit AppTest runs the page, presses the button, and checks every pending question is agreed.
 - Found by hand: a time-frame flip was missed; fixed. The meaning check now also returns the example household's answers per language; when the usual simulation finds no difference, those answers run through the real skip rules and count as a problem. Old cache entries keep working — only a question that needs example answers is asked again. Untestable changes now say "The meaning changed in a way SkipCheck can't test automatically yet. Please check this one by hand."
 - Tests: 92 pass, no Gemini calls.
+
+## 2026-12-17
+- Found by hand: a dropped Gemini connection crashed Results; fixed. Gemini calls now retry 3 times with a short wait on dropped connections and timeouts (not only 429). Missing example-household answers are asked again when "Run meaning check" is pressed, with the progress bar, not while Results is drawing. If Gemini still can't be reached, the question is shown as untestable ("The meaning changed in a way SkipCheck can't test automatically yet. Please check this one by hand.") with a small line that Gemini couldn't be reached and pressing Run meaning check again may fix it.
+- Tests: 99 pass, no Gemini calls (fake client that drops the connection, sample form and a made-up time-frame form).

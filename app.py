@@ -58,6 +58,7 @@ if uploaded is not None:
             for key in [k for k in st.session_state if k.startswith("check-")]:
                 del st.session_state[key]
             st.session_state.pop("show_all", None)
+            st.session_state.pop("gemini_unreachable", None)
         except Exception as error:  # a file that is not a usable XLSForm
             st.session_state.pop("form", None)
             st.error(f"That file could not be read as an XLSForm: {error}")
@@ -145,6 +146,7 @@ if st.button(
     answers = st.session_state.answers
     progress = st.progress(0.0, text="Starting…")
     finished = [0]
+    unreachable = []
 
     def show_progress(question, answer):
         finished[0] += 1
@@ -156,10 +158,38 @@ if st.button(
     try:
         # Up to three questions are asked at once; rate limits wait and retry.
         answers.update(checker.check_many(pairs, on_result=show_progress))
+        # Older saved answers have no example-household answers.  Ask Gemini
+        # again for those few questions now, with the progress bar showing,
+        # instead of while the Results section is being drawn.
+        needs_examples = [
+            (question, options)
+            for question, options in pairs
+            if (answer := answers.get(question.name)) is not None
+            and answer.verdict == "MEANING CHANGED"
+            and not answer.example_answers
+        ]
+        steps = len(pairs) + len(needs_examples)
+        for number, (question, options) in enumerate(needs_examples, 1):
+            progress.progress(
+                (len(pairs) + number - 1) / steps,
+                text=(
+                    f"Asking Gemini again for {question.name}'s example "
+                    f"household ({number} of {len(needs_examples)})…"
+                ),
+            )
+            try:
+                answers[question.name] = checker.check(
+                    question, options, use_legacy=False
+                )
+            except RuntimeError:
+                # Gemini could not be reached.  Keep the old answer; Results
+                # shows this question as untestable for now, never crashes.
+                unreachable.append(question.name)
         progress.progress(1.0, text="Meaning check finished.")
     except RuntimeError as error:
         progress.empty()
         st.error(str(error))
+    st.session_state.gemini_unreachable = unreachable
 
 answers = st.session_state.answers
 if not answers:
@@ -251,19 +281,22 @@ checked = {
     for question in form.yes_no_questions
     if question.name not in controlling_names or question.name in ticked
 }
+unreachable = [
+    name
+    for name in st.session_state.get("gemini_unreachable", [])
+    if name in checked
+]
+
+
 def example_resolver(question):
-    """The example household's answers; if an older saved answer has none,
-    ask Gemini again for this one question only."""
+    """The example household's answers from the saved meaning-check answer.
+
+    Missing example answers were fetched when "Run meaning check" was
+    pressed; drawing Results never asks Gemini.
+    """
     answer = answers.get(question.name)
     if answer is None:
         return None
-    if not answer.example_answers:
-        options = form.choice_lists.get(question.choice_list, {})
-        try:
-            answer = MeaningChecker(CACHE).check(question, options, use_legacy=False)
-        except RuntimeError:
-            return None
-        answers[question.name] = answer
     return answer.example_answers or None
 
 
@@ -288,6 +321,12 @@ if unreviewed:
 if skipped:
     word = "question" if len(skipped) == 1 else "questions"
     st.caption(f"Skipped {len(skipped)} {word} (not ticked): {', '.join(skipped)}.")
+if unreachable:
+    names = ", ".join(unreachable)
+    st.caption(
+        f"Gemini couldn't be reached when the check ran, so {names} could not "
+        "be tested automatically. Pressing Run meaning check again may fix it."
+    )
 
 if breakdown["meaning_flips"]:
     st.markdown("#### A household loses a follow-up question (meaning flipped)")
@@ -318,7 +357,7 @@ if breakdown["needs_person"]:
         )
 
 if breakdown["other"] or label_notes:
-    with st.expander("Other notes"):
+    with st.expander("Other notes", expanded=bool(unreachable)):
         for finding in breakdown["other"]:
             if finding.kind == "unreviewed":
                 st.markdown(f"- {finding.question}: not reviewed yet.")

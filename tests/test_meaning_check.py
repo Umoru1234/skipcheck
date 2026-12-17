@@ -15,6 +15,7 @@ from skipcheck.meaning_check import (
     INSTRUCTION,
     LEGACY_JSON_SHAPE,
     GeminiClient,
+    GeminiUnavailable,
     MeaningChecker,
     build_prompt,
     cache_key,
@@ -273,6 +274,89 @@ def test_rate_limit_waits_and_retries_instead_of_failing(monkeypatch):
     client = GeminiClient(GEMINI_MODEL, "not-a-real-key")
     assert client.ask("hello", wait_seconds=0) == "fine"
     assert calls["n"] == 2
+
+
+# --- dropped connections wait and retry ----------------------------------------
+
+def _patch_genai(monkeypatch, generate_content):
+    """Make GeminiClient talk to a fake endpoint that runs generate_content()."""
+    from google import genai
+
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            return generate_content()
+
+    class FakeGenai:
+        models = FakeModels()
+
+    monkeypatch.setattr(genai, "Client", lambda **kwargs: FakeGenai())
+
+
+def test_dropped_connection_retries_and_then_succeeds(monkeypatch):
+    import httpx2
+
+    calls = {"n": 0}
+
+    def generate():
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise httpx2.RemoteProtocolError(
+                "Server disconnected without sending a response"
+            )
+        return type("Reply", (), {"text": "fine"})()
+
+    _patch_genai(monkeypatch, generate)
+    client = GeminiClient(GEMINI_MODEL, "not-a-real-key")
+    assert client.ask("hello", connection_wait_seconds=0) == "fine"
+    assert calls["n"] == 3
+
+
+def test_dropped_connection_gives_up_with_plain_message_after_three_tries(
+    monkeypatch,
+):
+    import httpx2
+
+    calls = {"n": 0}
+
+    def generate():
+        calls["n"] += 1
+        raise httpx2.RemoteProtocolError(
+            "Server disconnected without sending a response"
+        )
+
+    _patch_genai(monkeypatch, generate)
+    client = GeminiClient(GEMINI_MODEL, "not-a-real-key")
+    with pytest.raises(GeminiUnavailable) as caught:
+        client.ask("hello", connection_wait_seconds=0)
+    assert calls["n"] == 3
+    assert "couldn't be reached" in str(caught.value)
+
+
+def test_timeout_also_retries(monkeypatch):
+    import httpx2
+
+    calls = {"n": 0}
+
+    def generate():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise httpx2.ReadTimeout("timed out")
+        return type("Reply", (), {"text": "fine"})()
+
+    _patch_genai(monkeypatch, generate)
+    client = GeminiClient(GEMINI_MODEL, "not-a-real-key")
+    assert client.ask("hello", connection_wait_seconds=0) == "fine"
+    assert calls["n"] == 2
+
+
+def test_unexpected_errors_are_not_swallowed(monkeypatch):
+    def generate():
+        raise ValueError("a bug in our own code")
+
+    _patch_genai(monkeypatch, generate)
+    client = GeminiClient(GEMINI_MODEL, "not-a-real-key")
+    with pytest.raises(ValueError):
+        client.ask("hello", connection_wait_seconds=0)
 
 
 # --- the example household's answers -------------------------------------------

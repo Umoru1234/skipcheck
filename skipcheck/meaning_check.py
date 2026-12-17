@@ -262,6 +262,34 @@ class GeminiUnavailable(RuntimeError):
     """Gemini could not answer; the message explains why in plain words."""
 
 
+# Error class names that mean the connection dropped or timed out while
+# talking to Gemini.  The HTTP library names may change between versions
+# (for example httpx2.RemoteProtocolError), so they are matched by name.
+_CONNECTION_ERROR_NAMES = {
+    "RemoteProtocolError",
+    "ProtocolError",
+    "ConnectError",
+    "ConnectTimeout",
+    "ReadTimeout",
+    "WriteTimeout",
+    "PoolTimeout",
+    "TimeoutException",
+    "NetworkError",
+    "ReadError",
+    "WriteError",
+    "CloseError",
+    "ConnectionError",
+    "TimeoutError",
+}
+
+
+def _is_connection_error(error) -> bool:
+    """True when an error means the network dropped or timed out."""
+    if isinstance(error, (ConnectionError, TimeoutError)):
+        return True
+    return any(cls.__name__ in _CONNECTION_ERROR_NAMES for cls in type(error).__mro__)
+
+
 class GeminiClient:
     """A thin wrapper around one model on the google-genai library."""
 
@@ -271,7 +299,13 @@ class GeminiClient:
         self._client = genai.Client(api_key=api_key)
         self._model = model
 
-    def ask(self, prompt: str, retries: int = 3, wait_seconds: float = 30.0) -> str:
+    def ask(
+        self,
+        prompt: str,
+        retries: int = 3,
+        wait_seconds: float = 30.0,
+        connection_wait_seconds: float = 2.0,
+    ) -> str:
         from google.genai.errors import APIError
 
         for attempt in range(1, retries + 1):
@@ -297,6 +331,18 @@ class GeminiClient:
                 raise GeminiUnavailable(
                     f"Gemini refused the request (error {code}). Check that the key "
                     "in .env is correct and that GEMINI_MODEL names a model you can use."
+                ) from error
+            except Exception as error:
+                if not _is_connection_error(error):
+                    raise
+                if attempt < retries:
+                    # The connection dropped or timed out: wait briefly, try again.
+                    time.sleep(connection_wait_seconds)
+                    continue
+                raise GeminiUnavailable(
+                    "Gemini couldn't be reached: the connection dropped or timed out. "
+                    "Nothing was saved for that question, so running the same command "
+                    "again may fix it."
                 ) from error
         raise GeminiUnavailable("Gemini did not answer after several tries.")
 

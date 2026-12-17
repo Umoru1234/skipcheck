@@ -71,17 +71,22 @@ def results_breakdown(findings, label_findings) -> dict:
 
     Only a household getting the wrong follow-up counts as a problem:
     meaning flips and label problems.  "Nobody skipped" and "needs a
-    person" are listed separately and not counted.
+    person" are listed separately and not counted.  A question already
+    counted as a problem is not also listed in "other" as check-by-hand.
     """
+    meaning_flips = [f for f in findings if f.kind == "routing"]
+    label_problems = [f for f in label_findings if f.kind == "label_routing"]
+    counted = {f.question for f in meaning_flips} | {f.question for f in label_problems}
     return {
-        "meaning_flips": [f for f in findings if f.kind == "routing"],
-        "label_problems": [f for f in label_findings if f.kind == "label_routing"],
+        "meaning_flips": meaning_flips,
+        "label_problems": label_problems,
         "nobody_skipped": [f for f in findings if f.kind == "no_skip"],
         "needs_person": [f for f in findings if f.kind == "needs_person"],
         "other": [
             f
             for f in list(findings) + list(label_findings)
             if f.kind in ("unclear", "unreviewed", "same_routing", "label_same_routing")
+            and not (f.kind == "unclear" and f.question in counted)
         ],
     }
 

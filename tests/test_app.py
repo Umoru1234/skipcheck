@@ -157,6 +157,55 @@ def make_timeframe_form(tmp_path):
     return read_form(form)
 
 
+def make_mixed_form(tmp_path):
+    """A made-up form with one question testable from its readings alone
+    (every vs at least one) and one that needs the example household
+    (time frame only)."""
+    form = tmp_path / "mixed.xlsx"
+    workbook = Workbook()
+    survey = workbook.active
+    survey.title = "survey"
+    survey.append(["type", "name", f"label::{EN}", f"label::{FR}", "relevant"])
+    rows = [
+        (
+            "select_one yes_no",
+            "q_every",
+            "Can every child in your household get online at home?",
+            "Au moins un enfant de votre ménage peut-il accéder à Internet ?",
+            "",
+        ),
+        (
+            "text",
+            "barrier",
+            "What stops them?",
+            "Qu'est-ce qui les en empêche ?",
+            "${q_every} = 'no'",
+        ),
+        (
+            "select_one yes_no",
+            "q_recent",
+            "In the last 7 days, did your household sell any farm produce?",
+            "Récemment, votre ménage a-t-il vendu des produits de la ferme ?",
+            "",
+        ),
+        (
+            "text",
+            "sale_place",
+            "Where did you sell it?",
+            "Où l'avez-vous vendue ?",
+            "${q_recent} = 'yes'",
+        ),
+    ]
+    for row in rows:
+        survey.append(list(row))
+    choices = workbook.create_sheet("choices")
+    choices.append(["list_name", "name", f"label::{EN}", f"label::{FR}"])
+    choices.append(["yes_no", "yes", "Yes", "Oui"])
+    choices.append(["yes_no", "no", "No", "Non"])
+    workbook.save(form)
+    return read_form(form)
+
+
 def reply_json(languages, verdict, example_answers=None):
     readings = {
         language: {
@@ -183,17 +232,23 @@ def reply_json(languages, verdict, example_answers=None):
     return json.dumps(data)
 
 
-def seed_old_cache(cache_file, form, target):
+def seed_old_cache(cache_file, form, target, replies=None):
     """Saved answers from before example answers existed.
 
-    Only "target" has MEANING CHANGED; every other question is SAME MEANING.
+    "target" (a name or a list of names) has MEANING CHANGED; every other
+    question is SAME MEANING.  "replies" maps a question name to its own
+    saved reply text.
     """
+    targets = {target} if isinstance(target, str) else set(target)
+    replies = replies or {}
     entries = {}
     for question in form.yes_no_questions:
         options = form.choice_lists.get(question.choice_list, {})
-        verdict = "MEANING CHANGED" if question.name == target else "SAME MEANING"
+        verdict = "MEANING CHANGED" if question.name in targets else "SAME MEANING"
         key = cache_key(GEMINI_MODEL, question, options, shape=LEGACY_JSON_SHAPE)
-        entries[key] = reply_json(form.languages, verdict)
+        entries[key] = replies.get(
+            question.name, reply_json(form.languages, verdict)
+        )
     cache_file.write_text(json.dumps(entries), encoding="utf-8")
 
 
@@ -280,12 +335,14 @@ def patch_gemini(monkeypatch, models, cache_file, timeout_seconds=0.05):
     monkeypatch.setattr(meaning_check, "MeaningChecker", TempCacheChecker)
 
 
-def page_for(form, tmp_path, target):
+def page_for(form, tmp_path, target, replies=None):
     """The page with an old saved answer for every question, target changed."""
     cache_file = tmp_path / "cache.json"
-    seed_old_cache(cache_file, form, target)
+    seed_old_cache(cache_file, form, target, replies)
+    targets = [target] if isinstance(target, str) else list(target)
     review = ReviewFile(tmp_path / "form.review.json")
-    review.decide(target, "MEANING CHANGED", agreed=False, fingerprint_value="x")
+    for name in targets:
+        review.decide(name, "MEANING CHANGED", agreed=False, fingerprint_value="x")
     at = AppTest.from_file(str(APP), default_timeout=30)
     at.session_state["form"] = form
     at.session_state["review"] = review
@@ -350,6 +407,83 @@ def test_gemini_call_that_never_answers_times_out_instead_of_hanging(
     assert UNTESTABLE_NOTE in text
     assert "Gemini couldn't be reached" in text
     assert "Run meaning check again" in text
+
+
+def test_reach_line_lists_only_questions_that_ended_check_by_hand(
+    tmp_path, monkeypatch
+):
+    form = make_mixed_form(tmp_path)
+    every_reply = json.loads(reply_json(form.languages, "MEANING CHANGED"))
+    every_reply["readings"][EN]["quantity"] = "all"  # French stays "any"
+    models = DisconnectingModels()
+    at, cache_file = page_for(
+        form, tmp_path, ["q_every", "q_recent"],
+        replies={"q_every": json.dumps(every_reply)},
+    )
+    patch_gemini(monkeypatch, models, cache_file)
+
+    at.run()
+    press_run_meaning_check(at)
+
+    assert not at.exception
+    # Gemini could not be reached for either question's example household...
+    assert set(at.session_state["gemini_unreachable"]) == {"q_every", "q_recent"}
+    # ...but q_every was still tested from its readings and counted.
+    text = "\n".join(page_text(at))
+    assert "1 problem found" in text
+    assert UNTESTABLE_NOTE in text
+    reach = next(c.value for c in at.caption if "Gemini couldn't be reached" in c.value)
+    assert "q_recent" in reach
+    assert "q_every" not in reach
+
+
+def test_question_counted_as_a_problem_is_not_also_shown_as_check_by_hand(tmp_path):
+    at, form = make_page(tmp_path)
+    answers = at.session_state["answers"]
+    # Identical readings: the meaning simulation can find no household.
+    answers["has_electricity"].verdict = "MEANING CHANGED"
+    answers["has_electricity"].example_answers = {}
+    at.session_state["review"].decide(
+        "has_electricity", "MEANING CHANGED", agreed=False, fingerprint_value="x"
+    )
+
+    at.run()
+
+    assert not at.exception
+    text = "\n".join(page_text(at))
+    assert "1 problem found" in text
+    # has_electricity is shown once, as the Yes/No label problem about light_source
+    assert "Yes/No labels on wrong codes" in text
+    assert "light_source" in text
+    assert UNTESTABLE_NOTE not in text
+
+
+def test_run_line_counts_asked_and_saved_answers_and_stays_on_the_page(
+    tmp_path, monkeypatch
+):
+    form = read_form(SAMPLE)
+    models = ReplyingModels(
+        reply_json(form.languages, "MEANING CHANGED", {EN: "no", FR: "yes"})
+    )
+    at, cache_file = page_for(form, tmp_path, "all_children_online")
+    patch_gemini(monkeypatch, models, cache_file)
+
+    at.run()
+    assert "Checked" not in "\n".join(page_text(at))  # nothing run yet
+
+    press_run_meaning_check(at)
+
+    assert not at.exception
+    line = next(c.value for c in at.caption if c.value.startswith("Checked "))
+    assert line == (
+        "Checked 8 questions in "
+        + line.split(" in ", 1)[1].split(" seconds", 1)[0]
+        + " seconds (1 asked Gemini, 7 from saved answers)."
+    )
+
+    at.run()  # a later redraw keeps the line
+    assert not at.exception
+    assert any(c.value == line for c in at.caption)
 
 
 def test_dropped_connection_on_made_up_form_leaves_question_untestable(

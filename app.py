@@ -8,6 +8,7 @@ the page and passes clicks through to it.
 
 import hashlib
 import tempfile
+import time
 from pathlib import Path
 
 import streamlit as st
@@ -17,6 +18,7 @@ from skipcheck.label_check import check_labels, controlling_questions
 from skipcheck.meaning_check import MeaningChecker
 from skipcheck.review import ReviewFile, agree_with_pending, fingerprint, review_path_for_upload
 from skipcheck.simulation import (
+    UNTESTABLE_NOTE,
     problem_total,
     problem_total_text,
     results_breakdown,
@@ -59,6 +61,7 @@ if uploaded is not None:
                 del st.session_state[key]
             st.session_state.pop("show_all", None)
             st.session_state.pop("gemini_unreachable", None)
+            st.session_state.pop("last_run_text", None)
         except Exception as error:  # a file that is not a usable XLSForm
             st.session_state.pop("form", None)
             st.error(f"That file could not be read as an XLSForm: {error}")
@@ -145,6 +148,8 @@ if st.button(
     checker = MeaningChecker(CACHE)
     answers = st.session_state.answers
     progress = st.progress(0.0, text="Starting…")
+    started = time.monotonic()
+    st.session_state.pop("last_run_text", None)
     finished = [0]
     unreachable = []
 
@@ -157,7 +162,10 @@ if st.button(
 
     try:
         # Up to three questions are asked at once; rate limits wait and retry.
-        answers.update(checker.check_many(pairs, on_result=show_progress))
+        results = checker.check_many(pairs, on_result=show_progress)
+        answers.update(results)
+        asked = sum(1 for answer in results.values() if not answer.from_cache)
+        saved = len(results) - asked
         # Older saved answers have no example-household answers.  Ask Gemini
         # again for those few questions now, with the progress bar showing,
         # instead of while the Results section is being drawn.
@@ -178,18 +186,32 @@ if st.button(
                 ),
             )
             try:
-                answers[question.name] = checker.check(
-                    question, options, use_legacy=False
-                )
+                refreshed = checker.check(question, options, use_legacy=False)
+                if not refreshed.from_cache:
+                    # This question was counted as a saved answer a moment ago.
+                    if answers[question.name].from_cache:
+                        saved -= 1
+                    asked += 1
+                answers[question.name] = refreshed
             except RuntimeError:
                 # Gemini could not be reached.  Keep the old answer; Results
                 # shows this question as untestable for now, never crashes.
                 unreachable.append(question.name)
         progress.progress(1.0, text="Meaning check finished.")
+        elapsed = time.monotonic() - started
+        count = len(results)
+        word = "question" if count == 1 else "questions"
+        st.session_state.last_run_text = (
+            f"Checked {count} {word} in {elapsed:.1f} seconds "
+            f"({asked} asked Gemini, {saved} from saved answers)."
+        )
     except RuntimeError as error:
         progress.empty()
         st.error(str(error))
     st.session_state.gemini_unreachable = unreachable
+
+if st.session_state.get("last_run_text"):
+    st.caption(st.session_state.last_run_text)
 
 answers = st.session_state.answers
 if not answers:
@@ -281,13 +303,6 @@ checked = {
     for question in form.yes_no_questions
     if question.name not in controlling_names or question.name in ticked
 }
-unreachable = [
-    name
-    for name in st.session_state.get("gemini_unreachable", [])
-    if name in checked
-]
-
-
 def example_resolver(question):
     """The example household's answers from the saved meaning-check answer.
 
@@ -308,6 +323,19 @@ breakdown = results_breakdown(
 )
 _, label_notes = check_labels(form)
 questions = {question.name: question for question in form.yes_no_questions}
+# Only questions that really ended as "check by hand" count as untested;
+# a question Gemini couldn't re-ask may still have been tested from its
+# readings, or counted as a label problem.
+check_by_hand = {
+    finding.question
+    for finding in breakdown["other"]
+    if finding.kind == "unclear" and finding.note == UNTESTABLE_NOTE
+}
+unreachable = [
+    name
+    for name in st.session_state.get("gemini_unreachable", [])
+    if name in check_by_hand
+]
 
 st.subheader(problem_total_text(problem_total(breakdown)))
 st.caption(

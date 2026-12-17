@@ -31,3 +31,5 @@
 - Tests: 99 pass, no Gemini calls (fake client that drops the connection, sample form and a made-up time-frame form).
 - Found by hand: a Gemini call hung with no time limit; fixed. Every Gemini call now has a 30-second limit (enforced both in our code and handed to the google-genai library); a timeout counts as a dropped connection, so it retries 3 times and then shows the check-by-hand message instead of hanging or crashing.
 - Tests: 103 pass, no Gemini calls (added a fake client that never answers).
+- Found by hand: Results named tested questions as untested; fixed. The "Gemini couldn't be reached…" line now lists only questions that really ended as "check by hand" (not ones still tested from their readings). A question already counted as a problem (e.g. a Yes/No label problem like took_loan) is no longer also listed in Other notes as check-by-hand. After "Run meaning check" finishes, one line under the button says "Checked N questions in X seconds (A asked Gemini, B from saved answers)." and stays on the page until the next run.
+- Tests: 107 pass, no Gemini calls.

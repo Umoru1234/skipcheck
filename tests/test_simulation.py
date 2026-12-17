@@ -269,6 +269,18 @@ def test_problem_total_counts_only_wrong_follow_ups(tmp_path):
     assert problem_total(breakdown) == 3
 
 
+def test_a_question_counted_as_a_problem_is_not_also_listed_as_check_by_hand():
+    findings = [
+        Finding("took_loan", "MEANING CHANGED", "unclear", note=UNTESTABLE_NOTE)
+    ]
+    label_findings = [Finding("took_loan", "answer labels", "label_routing")]
+    breakdown = results_breakdown(findings, label_findings)
+
+    assert [f.question for f in breakdown["label_problems"]] == ["took_loan"]
+    assert breakdown["other"] == []
+    assert problem_total(breakdown) == 1
+
+
 def test_label_problems_count_toward_the_total():
     findings = [Finding("q1", "MEANING CHANGED", "no_skip")]
     label_findings = [Finding("q2", "answer labels", "label_routing")]

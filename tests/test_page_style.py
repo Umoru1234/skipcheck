@@ -9,7 +9,9 @@ from skipcheck.page_style import (
     PALETTES,
     banner_html,
     confirmed_badge_html,
+    before_after_text,
     file_card_html,
+    fix_result_html,
     footer_html,
     households_table_html,
     labels_table_html,
@@ -28,16 +30,20 @@ DE, PT = "Deutsch (de)", "Português (pt)"
 
 
 def test_top_bar_has_logo_name_and_step_pills():
-    readiness = [None, None, "Check the meaning first", "Load a form first"]
+    readiness = [
+        None, None, "Check the meaning first", "Load a form first", "Load a form first"
+    ]
     bar = top_bar_html(2, readiness)
     assert 'class="sc-topbar-inner"' in bar
     assert "sc-logo" in bar and "<svg" in bar
     assert 'class="sc-brand">SkipCheck<' in bar
-    for label in ("Load form", "Check meaning", "Run households", "Yes/No labels"):
+    for label in (
+        "Load form", "Check meaning", "Run households", "Yes/No labels", "Fix wording"
+    ):
         assert label in bar
     assert "sc-pill-done" in bar  # step 1 finished
     assert "sc-pill-current" in bar  # step 2 is where we are
-    assert bar.count("sc-pill-locked") == 2
+    assert bar.count("sc-pill-locked") == 3
     assert "Check the meaning first" in bar
     assert "Load a form first" in bar
     assert "English" not in bar and "French" not in bar
@@ -184,6 +190,40 @@ def test_summary_line_uses_dots_and_plurals():
     assert "2 flipped questions · 3 swapped Yes/No labels · 0 changes with no routing effect" in many
 
 
+def test_fix_result_banner_shows_before_and_after_in_green_red_or_amber():
+    green = fix_result_html(
+        "meaning", 1, 0, verdict="SAME MEANING", source_language=DE, languages=[PT]
+    )
+    assert "sc-banner-green" in green
+    assert f"{DE} and {PT} now ask the same question" in green
+    assert "Before: 1 household skipped. After: 0 skipped." in green
+    red = fix_result_html(
+        "meaning", 12, 12, verdict="MEANING CHANGED", source_language=DE, languages=[PT]
+    )
+    assert "sc-banner-red" in red and "Still meaning changed" in red
+    assert "Before: 12 households skipped. After: 12 skipped." in red
+    amber = fix_result_html(
+        "meaning", 1, 0, verdict="NEEDS A PERSON TO DECIDE", source_language=DE, languages=[PT]
+    )
+    assert "sc-banner-yellow" in amber and "needs a person to decide" in amber
+    label = fix_result_html("label", 1, 0, languages=[PT])
+    assert "sc-banner-green" in label
+    assert f"{PT}: the Yes/No labels now sit on the right codes" in label
+    still = fix_result_html("label", 1, 1, languages=[PT], note="still wrong")
+    assert "sc-banner-red" in still
+    assert "still sit on the wrong codes" in still and "still wrong" in still
+    assert before_after_text(2, 0) == "Before: 2 households skipped. After: 0 skipped."
+
+
+def test_fix_banners_and_cards_have_their_own_colours_in_both_themes():
+    for theme in ("light", "dark"):
+        css = page_css(theme)
+        assert ".sc-banner-green" in css
+        assert '[class*="st-key-fix-card"]' in css
+        palette = PALETTES[theme]
+        assert palette["green_bg"] in css and palette["green_text"] in css
+
+
 def test_faq_has_the_same_plain_words_questions_and_answers():
     assert len(FAQ) == 8
     text = html.unescape(" ".join(q + " " + a for q, a in FAQ))
@@ -283,8 +323,10 @@ def test_known_theme_uses_only_that_theme_and_unknown_follows_the_screen():
 
 
 def test_pills_have_icons_tooltips_and_connecting_lines():
-    bar = top_bar_html(2, [None, None, "Check the meaning first", "Load a form first"])
-    assert bar.count('class="sc-pill-link"') == 3  # a short line between the pills
+    bar = top_bar_html(
+        2, [None, None, "Check the meaning first", "Load a form first", "Load a form first"]
+    )
+    assert bar.count('class="sc-pill-link"') == 4  # a short line between the pills
     assert "✓" in bar  # done step shows a tick
     assert "<svg" in bar  # locked steps show a lock icon
     assert 'title="Check the meaning first"' in bar

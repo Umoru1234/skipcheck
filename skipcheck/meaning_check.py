@@ -396,8 +396,8 @@ def _daily_limit_message(error):
         when = " It resets in about " + " ".join(parts) + "."
     return (
         "Gemini's free daily limit is used up (20 requests a day)."
-        f"{when} Nothing was saved, so running the same command again after "
-        "the reset costs nothing."
+        f"{when} Nothing was saved, so trying again after the reset costs "
+        "nothing."
     )
 
 

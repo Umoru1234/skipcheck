@@ -3,10 +3,11 @@
 Start it with:  streamlit run app.py
 
 All the thinking is done by the skipcheck package; this file only draws
-the page and passes clicks through to it.  The page walks through four
-steps: 1 Load form, 2 Check meaning, 3 Run households, 4 Yes/No labels.
-Every heading, column and banner takes its language names from the
-uploaded form.
+the page and passes clicks through to it.  The page walks through five
+steps: 1 Load form, 2 Check meaning, 3 Run households, 4 Yes/No labels,
+5 Fix wording (test a corrected wording or label without changing the
+uploaded file).  Every heading, column and banner takes its language
+names from the uploaded form.
 """
 
 import hashlib
@@ -17,6 +18,7 @@ from pathlib import Path
 
 import streamlit as st
 
+from skipcheck.fixing import fix_label, fix_meaning
 from skipcheck.form_reader import read_form
 from skipcheck.label_check import (
     WORDS,
@@ -32,6 +34,7 @@ from skipcheck.page_style import (
     banner_html,
     confirmed_badge_html,
     file_card_html,
+    fix_result_html,
     footer_html,
     households_table_html,
     labels_table_html,
@@ -83,11 +86,17 @@ def load_form(content: bytes, name: str) -> None:
     st.session_state.answers = {}
     st.session_state.form_digest = hashlib.sha256(content).hexdigest()
     # a new form starts with everything ticked and boxes closed
-    for key in [k for k in st.session_state if k.startswith("check-")]:
+    for key in [
+        k
+        for k in st.session_state
+        if k.startswith("check-") or k.startswith("fix-")
+    ]:
         del st.session_state[key]
     st.session_state.pop("show_all", None)
     st.session_state.pop("gemini_unreachable", None)
     st.session_state.pop("last_run_text", None)
+    st.session_state.pop("fix_results", None)
+    st.session_state.pop("fix_error", None)
     st.session_state.step = 2
 
 
@@ -114,9 +123,11 @@ readiness = [
     None if form is not None else "Load a form first",
     step3_reason,
     None if form is not None else "Load a form first",
+    None if form is not None else "Load a form first",
 ]
+LAST_STEP = len(readiness)
 step = int(st.session_state.get("step", 1))
-step = max(1, min(step, 4))
+step = max(1, min(step, LAST_STEP))
 while step > 1 and readiness[step - 1] is not None:
     step -= 1
 st.session_state.step = step
@@ -136,15 +147,15 @@ nav_back, nav_next, _nav_spacer = st.columns([1, 1, 8])
 if nav_back.button("Back", disabled=step == 1, key="nav-back"):
     st.session_state.step = step - 1
     st.rerun()
-next_reason = readiness[step] if step < 4 else None
-next_ready = step < 4 and next_reason is None
+next_reason = readiness[step] if step < LAST_STEP else None
+next_ready = step < LAST_STEP and next_reason is None
 # The reason a step is locked is shown as a tooltip on the Next button only.
 if nav_next.button(
     "Next",
     type="primary",
     disabled=not next_ready,
     key="nav-next",
-    help=next_reason if (step < 4 and next_reason is not None) else None,
+    help=next_reason if (step < LAST_STEP and next_reason is not None) else None,
 ):
     st.session_state.step = step + 1
     st.rerun()
@@ -230,7 +241,9 @@ def step_subtitle(step_number):
         return "The AI states each reading and quotes the exact words it relied on. You confirm."
     if step_number == 3:
         return "Example households run through the form's real skip rules, language by language."
-    return "Each Yes/No label is checked against what the word really means in its language."
+    if step_number == 4:
+        return "Each Yes/No label is checked against what the word really means in its language."
+    return "You change the text. The app checks the meaning and re-runs the households. Your file is never changed."
 
 
 def step_heading(title):
@@ -652,6 +665,15 @@ if step == 3:
                         f"- can't tell — {note.list_name} ({note.language}): {note.reason}"
                     )
 
+        _fix_left, fix_right = st.columns([3.4, 2])
+        if fix_right.button(
+            "Fix the wording and run again",
+            key="go-fix",
+            icon="🔁",
+        ):
+            st.session_state.step = 5
+            st.rerun()
+
 # --- 4. Yes/No labels ---------------------------------------------------------
 
 if step == 4:
@@ -738,6 +760,186 @@ if step == 4:
             summary_line_html(flipped_count, swapped_count, no_effect_count),
             unsafe_allow_html=True,
         )
+
+        _fix_left, fix_right = st.columns([3.4, 2])
+        if fix_right.button(
+            "Fix a Yes/No label and run again",
+            key="go-fix-label",
+            icon="🔁",
+        ):
+            st.session_state.step = 5
+            st.rerun()
+
+# --- 5. Fix the wording and run again -----------------------------------------
+
+if step == 5:
+    with st.container(key="step-content-5"):
+        step_heading("Fix the wording and run again")
+        if form is None:
+            st.caption("Load a form first.")
+        else:
+            fix_results = st.session_state.setdefault("fix_results", {})
+            fix_error = st.session_state.pop("fix_error", None)
+            if fix_error:
+                # A calm message when Gemini could not be asked (e.g. the
+                # free daily limit is used up: try again after the reset).
+                st.info(fix_error)
+
+            source_language = form.languages[0]
+            translated_languages = form.languages[1:]
+
+            meaning_targets = [
+                question
+                for question in form.yes_no_questions
+                if answers.get(question.name) is not None
+                and review is not None
+                and review.get(question.name) is not None
+                and review.get(question.name).verdict == "MEANING CHANGED"
+            ]
+
+            if meaning_targets:
+                st.markdown("#### Meaning changed questions")
+                for question in meaning_targets:
+                    with st.container(key=f"fix-card-meaning-{question.name}"):
+                        st.markdown(
+                            f'<div class="sc-fix-label">{html.escape(question.name)}</div>',
+                            unsafe_allow_html=True,
+                        )
+                        inputs = {}
+                        for language in translated_languages:
+                            field_key = f"fix-meaning-{question.name}-{language}"
+                            st.session_state.setdefault(
+                                field_key, question.labels.get(language, "")
+                            )
+                            inputs[language] = st.text_input(
+                                f"{language} · {question.name}",
+                                key=field_key,
+                            )
+                        st.markdown(
+                            f'<div class="sc-fix-source">{html.escape(source_language)}: '
+                            f'{html.escape(question.labels.get(source_language, ""))}</div>',
+                            unsafe_allow_html=True,
+                        )
+                        _left, right = st.columns([3.4, 2])
+                        if right.button(
+                            "Run again",
+                            key=f"fix-meaning-run-{question.name}",
+                            type="primary",
+                            icon="🔁",
+                        ):
+                            new_labels = dict(question.labels)
+                            for language in translated_languages:
+                                new_labels[language] = st.session_state.get(
+                                    f"fix-meaning-{question.name}-{language}",
+                                    question.labels.get(language, ""),
+                                )
+                            result, error = fix_meaning(
+                                form,
+                                review,
+                                answers,
+                                question.name,
+                                new_labels,
+                                CACHE,
+                            )
+                            if error is not None:
+                                st.session_state.fix_error = error
+                            else:
+                                fix_results[("meaning", question.name)] = result
+                            st.rerun()
+                        result = fix_results.get(("meaning", question.name))
+                        if result is not None:
+                            changed = [
+                                language
+                                for language in translated_languages
+                                if result.labels.get(language)
+                                != question.labels.get(language)
+                            ]
+                            st.markdown(
+                                fix_result_html(
+                                    "meaning",
+                                    result.before,
+                                    result.after,
+                                    verdict=result.verdict,
+                                    source_language=source_language,
+                                    languages=changed or translated_languages,
+                                    note=result.note,
+                                ),
+                                unsafe_allow_html=True,
+                            )
+            else:
+                st.caption(
+                    "No question is marked meaning changed, so there is no wording to fix."
+                )
+
+            label_flips, _label_notes = check_labels(form)
+            label_groups = []
+            for flip in label_flips:
+                group = (flip.question, flip.language)
+                if group not in label_groups:
+                    label_groups.append(group)
+            if label_groups:
+                st.markdown("#### Yes/No label problems")
+                for question_name, language in label_groups:
+                    question = next(
+                        q for q in form.yes_no_questions if q.name == question_name
+                    )
+                    options = form.choice_lists.get(question.choice_list, {})
+                    with st.container(key=f"fix-card-label-{question_name}-{language}"):
+                        st.markdown(
+                            f'<div class="sc-fix-label">{html.escape(question_name)} '
+                            f'<span class="sc-fix-source">{html.escape(language)}</span></div>',
+                            unsafe_allow_html=True,
+                        )
+                        yes_key = f"fix-label-{question_name}-{language}-yes"
+                        no_key = f"fix-label-{question_name}-{language}-no"
+                        st.session_state.setdefault(
+                            yes_key, options.get("yes", {}).get(language, "")
+                        )
+                        st.session_state.setdefault(
+                            no_key, options.get("no", {}).get(language, "")
+                        )
+                        yes_col, no_col = st.columns(2)
+                        yes_col.text_input(
+                            f'{language} · label saved as "yes"', key=yes_key
+                        )
+                        no_col.text_input(
+                            f'{language} · label saved as "no"', key=no_key
+                        )
+                        _left, right = st.columns([3.4, 2])
+                        if right.button(
+                            "Run again",
+                            key=f"fix-label-run-{question_name}-{language}",
+                            type="primary",
+                            icon="🔁",
+                        ):
+                            fix_results[("label", question_name, language)] = fix_label(
+                                form,
+                                question_name,
+                                language,
+                                {
+                                    "yes": st.session_state.get(yes_key, ""),
+                                    "no": st.session_state.get(no_key, ""),
+                                },
+                            )
+                            st.rerun()
+                        result = fix_results.get(("label", question_name, language))
+                        if result is not None:
+                            st.markdown(
+                                fix_result_html(
+                                    "label",
+                                    result.before,
+                                    result.after,
+                                    languages=[language],
+                                    note=result.note,
+                                ),
+                                unsafe_allow_html=True,
+                            )
+
+            if not meaning_targets and not label_groups:
+                st.caption(
+                    "Nothing to fix: no question is marked meaning changed and no "
+                    "Yes/No label sits on the wrong code."
+                )
 
 # --- FAQ at the bottom of the page, and a simple footer -----------------------
 

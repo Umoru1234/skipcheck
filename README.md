@@ -37,6 +37,7 @@ The page opens in your browser at http://localhost:8501. Press **Try the sample 
 2. **Check meaning** — run the meaning check, look at the readings table and press **Confirm**.
 3. **Run households** — see which example households are misrouted, language by language.
 4. **Yes/No labels** — see whether the answer labels sit on the right codes.
+5. **Fix wording** — type a corrected wording (or fix a swapped Yes/No label), press **Run again**, and see the households before and after. The new wording is re-checked with one Gemini request (saved to the answer cache); your uploaded file is never changed and nothing is downloaded.
 
 ## Terminal tools
 

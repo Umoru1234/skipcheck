@@ -884,7 +884,7 @@ def test_step_bar_locks_steps_not_ready_with_short_reasons(tmp_path):
     assert not fresh.exception
     bar = next(m.value for m in fresh.markdown if 'sc-topbar-inner' in m.value and not m.value.startswith("<style>"))
     assert "sc-pill-current" in bar
-    assert bar.count("Load a form first") == 3  # steps 2, 3 and 4
+    assert bar.count("Load a form first") == 4  # steps 2, 3, 4 and 5
     assert next(b for b in fresh.button if b.label == "Next").disabled
     assert next(b for b in fresh.button if b.label == "Back").disabled
 
@@ -1068,6 +1068,157 @@ def test_change_a_verdict_labels_ai_and_user_badges_and_readable_note(tmp_path):
     assert any(
         "Your decision: Meaning changed (you changed it)" in s.value for s in at.success
     )
+
+
+# --- 5. Fix the wording and run again -----------------------------------------
+
+def page_ready_to_fix(tmp_path):
+    """The sample form at step 5 with all_children_online confirmed as
+    MEANING CHANGED (every child vs at least one), so one household is
+    misrouted before the fix."""
+    at, form = make_page(tmp_path, step=5)
+    answers = at.session_state["answers"]
+    flip = answers["all_children_online"]
+    flip.verdict = "MEANING CHANGED"
+    flip.readings[EN]["quantity"] = "all"  # French stays "any"
+    flip.example_answers = {}
+    at.session_state["review"].decide(
+        "all_children_online", "MEANING CHANGED", agreed=False, fingerprint_value="x"
+    )
+    return at, form
+
+
+def input_by_key(at, key):
+    return next(t for t in at.text_input if t.key == key)
+
+
+def test_run_households_has_a_button_to_the_fix_step(tmp_path):
+    at, _form = make_page(tmp_path, step=2)
+    at.run()
+    next(b for b in at.button if b.label == "Confirm").click()  # unlocks step 3
+    at.run()
+    goto_step(at, 3)
+    assert not at.exception
+    next(b for b in at.button if b.key == "go-fix").click()
+    at.run()
+    assert not at.exception
+    assert at.session_state["step"] == 5
+    assert [h.value for h in at.header] == ["Fix the wording and run again"]
+
+
+def test_fix_step_rechecks_one_question_with_one_gemini_call_and_shows_before_after(
+    tmp_path, monkeypatch
+):
+    form = read_form(SAMPLE)
+    models = ReplyingModels(lambda prompt: reply_json(form.languages, "SAME MEANING"))
+    cache_file = tmp_path / "cache.json"
+    at, _form = page_ready_to_fix(tmp_path)
+    patch_gemini(monkeypatch, models, cache_file)
+    at.run()
+
+    assert not at.exception
+    original = next(
+        q for q in form.yes_no_questions if q.name == "all_children_online"
+    ).labels[FR]
+    box = input_by_key(at, f"fix-meaning-all_children_online-{FR}")
+    assert box.value == original  # the translated wording is in an editable box
+    text = "\n".join(page_text(at))
+    assert f"{EN}: " in text  # the source wording is shown below the box
+    assert "Your file is never changed" in text  # the step subtitle says so
+
+    box.set_value("Au moins un enfant de votre ménage peut-il accéder à Internet ?")
+    next(b for b in at.button if b.key == "fix-meaning-run-all_children_online").click()
+    at.run()
+
+    assert not at.exception
+    assert models.calls == 1  # one Gemini request for that one question only
+    assert models.prompts[0].count("Question name:") == 1
+    assert "Question name: all_children_online" in models.prompts[0]
+    assert "Au moins un enfant de votre ménage peut-il accéder à Internet ?" in models.prompts[0]
+    # the new answer was saved to the cache
+    saved = json.loads(cache_file.read_text(encoding="utf-8"))
+    assert len(saved) == 1
+    text = "\n".join(page_text(at))
+    assert "Before: 1 household skipped. After: 0 skipped." in text
+    assert f"{EN} and {FR} now ask the same question" in text
+    # the uploaded form is untouched and no download is offered
+    after_form = at.session_state["form"]
+    assert next(
+        q for q in after_form.yes_no_questions if q.name == "all_children_online"
+    ).labels[FR] == original
+    assert len(at.get("download_button")) == 0
+    assert not any("download" in b.label.lower() for b in at.button)
+
+
+def test_fix_step_shows_a_calm_message_on_the_daily_limit(tmp_path, monkeypatch):
+    from google.genai.errors import ClientError
+
+    class DailyLimitModels:
+        def __init__(self):
+            self.calls = 0
+
+        def generate_content(self, **kwargs):
+            self.calls += 1
+            raise ClientError(
+                429,
+                {
+                    "error": {
+                        "message": (
+                            "Quota exceeded for metric: generate_content_"
+                            "free_tier_requests, limit: 20. Generate content "
+                            "requests per day limit exceeded on Free Tier. "
+                            "Please retry in 20h58m37s. 'retryDelay': '75517s'"
+                        )
+                    }
+                },
+                None,
+            )
+
+    models = DailyLimitModels()
+    at, _form = page_ready_to_fix(tmp_path)
+    patch_gemini(monkeypatch, models, tmp_path / "cache.json")
+    at.run()
+    assert not at.exception
+
+    input_by_key(at, f"fix-meaning-all_children_online-{FR}").set_value("New wording?")
+    next(b for b in at.button if b.key == "fix-meaning-run-all_children_online").click()
+    at.run()
+
+    assert not at.exception
+    assert models.calls == 1  # fails at once, no retries
+    calm = "\n".join(i.value for i in at.info)
+    assert "free daily limit is used up" in calm
+    assert "after the reset" in calm
+    assert "20 hours 58 minutes" in calm
+    assert not at.error  # not a scary red error
+    assert at.session_state.get("fix_results", {}) == {}
+
+
+def test_fix_step_label_fix_shows_before_and_after_without_gemini(tmp_path, monkeypatch):
+    models = DisconnectingModels()
+    at, form = make_page(tmp_path, step=5)
+    patch_gemini(monkeypatch, models, tmp_path / "cache.json")
+    at.run()
+    assert not at.exception
+
+    yes_key = f"fix-label-has_electricity-{FR}-yes"
+    no_key = f"fix-label-has_electricity-{FR}-no"
+    assert input_by_key(at, yes_key).value == "Non"
+    assert input_by_key(at, no_key).value == "Oui"
+    input_by_key(at, yes_key).set_value("Oui")
+    input_by_key(at, no_key).set_value("Non")
+    next(b for b in at.button if b.key == f"fix-label-run-has_electricity-{FR}").click()
+    at.run()
+
+    assert not at.exception
+    assert models.calls == 0  # the label check needs no Gemini
+    text = "\n".join(page_text(at))
+    assert "Before: 1 household skipped. After: 0 skipped." in text
+    assert "the Yes/No labels now sit on the right codes" in text
+    # the uploaded form is untouched
+    assert at.session_state["form"].choice_lists["yes_no_dk"]["yes"][FR] == "Non"
+    assert form.choice_lists["yes_no_dk"]["yes"][FR] == "Non"
+    assert len(at.get("download_button")) == 0
 
 
 def test_faq_header_has_title_left_and_active_half_highlighted(tmp_path):

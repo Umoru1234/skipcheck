@@ -453,6 +453,24 @@ div[data-testid="stExpander"] details {{
 }}
 .sc-banner-red {{ background: {p['banner_red_bg']}; border-color: {p['banner_red_border']}; color: {p['banner_red_text']}; }}
 .sc-banner-yellow {{ background: {p['banner_yellow_bg']}; border-color: {p['banner_yellow_border']}; color: {p['banner_yellow_text']}; }}
+.sc-banner-green {{ background: {p['green_bg']}; border-color: {p['green_border']}; color: {p['green_text']}; }}
+.sc-banner-title {{ font-weight: 800; font-size: 1.05rem; margin-bottom: 0.2rem; }}
+.sc-banner-line {{ font-weight: 600; }}
+.sc-banner-note {{ font-weight: 500; font-size: 0.9rem; margin-top: 0.2rem; opacity: 0.95; }}
+.sc-fix-label {{ font-weight: 700; color: {p['note']}; font-size: 0.95rem; margin: 0.2rem 0 0.15rem 0; }}
+.sc-fix-source {{ color: {p['muted']}; font-size: 0.95rem; margin: 0.35rem 0 0.2rem 0; }}
+[class*="st-key-fix-card"] {{
+  background: {p['card_bg']}; border: 1px solid {p['card_border']}; border-radius: 0.9rem;
+  padding: 0.9rem 1.1rem 0.7rem 1.1rem; margin: 0.7rem 0 1rem 0;
+  box-shadow: 0 1px 2px {p['shadow']}, 0 6px 18px {p['shadow']};
+}}
+.stApp [data-testid="stTextInput"] input {{
+  font-size: 1.05rem; font-weight: 600; border-radius: 0.7rem; padding: 0.55rem 0.8rem;
+  border: 1.5px solid {p['border']}; background: {p['panel_bg']}; color: {p['text']};
+}}
+.stApp [data-testid="stTextInput"] input:focus {{
+  border-color: {p['accent']}; box-shadow: 0 0 0 3px {p['accent_soft']};
+}}
 .sc-confirmed {{
   display: inline-flex; align-items: center; gap: 0.35rem;
   background: {p['confirmed_bg']}; color: {p['confirmed_text']};
@@ -553,7 +571,13 @@ def page_css(theme_type=None) -> str:
 
 # --- the top bar ---------------------------------------------------------------
 
-STEP_NAMES = ["Load form", "Check meaning", "Run households", "Yes/No labels"]
+STEP_NAMES = [
+    "Load form",
+    "Check meaning",
+    "Run households",
+    "Yes/No labels",
+    "Fix wording",
+]
 
 _LOCK_ICON = (
     '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
@@ -580,7 +604,7 @@ def top_bar_html(current: int, readiness) -> str:
     """
     pills = []
     for number, name in enumerate(STEP_NAMES, 1):
-        reason = readiness[number - 1]
+        reason = readiness[number - 1] if number - 1 < len(readiness) else None
         if number == current:
             css = "sc-pill sc-pill-current"
             icon = str(number)
@@ -786,8 +810,69 @@ def households_table_html(languages, rows) -> str:
 
 
 def banner_html(kind: str, text: str) -> str:
-    """A red or yellow banner with one plain sentence."""
+    """A red, yellow or green banner with one plain sentence."""
     return f'<div class="sc-banner sc-banner-{kind}">{html.escape(text)}</div>'
+
+
+def _joined_names(names) -> str:
+    names = [name for name in names if name]
+    if len(names) <= 1:
+        return "".join(names)
+    if len(names) == 2:
+        return f"{names[0]} and {names[1]}"
+    return ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def before_after_text(before: int, after: int) -> str:
+    """The plain before-and-after sentence, e.g. "Before: 12 households
+    skipped. After: 0 skipped."."""
+    word = "household" if before == 1 else "households"
+    return f"Before: {before} {word} skipped. After: {after} skipped."
+
+
+def fix_result_html(
+    kind: str,
+    before: int,
+    after: int,
+    verdict: str = "",
+    source_language: str = "",
+    languages=(),
+    note: str = "",
+) -> str:
+    """The before-and-after banner shown after "Run again" on the fix step.
+
+    "kind" is "meaning" or "label".  For a meaning fix the heading names
+    the languages that now agree; for a label fix it names the language.
+    """
+    if kind == "label":
+        language = languages[0] if languages else ""
+        if after == 0 and not note:
+            banner = "green"
+            title = f"{language}: the Yes/No labels now sit on the right codes"
+        else:
+            banner = "red"
+            title = f"{language}: the Yes/No labels still sit on the wrong codes"
+    elif verdict == "SAME MEANING":
+        banner = "green"
+        title = f"{_joined_names([source_language, *languages])} now ask the same question"
+    elif verdict == "NEEDS A PERSON TO DECIDE":
+        banner = "yellow"
+        title = "Gemini now says: needs a person to decide"
+    elif after == 0:
+        banner = "yellow"
+        title = "Still meaning changed, but no household is skipped"
+    else:
+        banner = "red"
+        title = "Still meaning changed"
+    parts = [
+        f'<div class="sc-banner sc-banner-{banner}">',
+        f'<div class="sc-banner-title">{html.escape(title)}</div>',
+        f'<div class="sc-banner-line">{html.escape(before_after_text(before, after))}</div>',
+    ]
+    if note:
+        parts.append(f'<div class="sc-banner-note">{html.escape(note)}</div>')
+    parts.append("</div>")
+    return "".join(parts)
 
 
 def misrouted_banner_text(language, misrouted, total, lost, extra) -> str:

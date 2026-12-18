@@ -37,7 +37,9 @@ The page opens in your browser at http://localhost:8501. Press **Try the sample 
 2. **Check meaning** — run the meaning check, look at the readings table and press **Confirm**.
 3. **Run households** — see which example households are misrouted, language by language.
 4. **Yes/No labels** — see whether the answer labels sit on the right codes.
-5. **Fix wording** — type a corrected wording (or fix a swapped Yes/No label), press **Run again**, and see the households before and after. The new wording is re-checked with one Gemini request (saved to the answer cache); your uploaded file is never changed and nothing is downloaded.
+5. **Fix the wording and run again** — type a corrected wording (or fix a swapped Yes/No label), press **Run again**, and see the households before and after, e.g. "Before: 1 household skipped. After: 0 skipped." The new wording is re-checked with one Gemini request (saved to the answer cache); your uploaded file is never changed and nothing is downloaded.
+
+Near the top of the page, a small line shows about how many Gemini requests are left today, e.g. "Gemini requests left today: about 17 of 20". When 3 or fewer are left, a gentle warning appears before **Run meaning check** or **Run again**. The count is kept in a small local file (`gemini_requests.json`, not committed) and resets at midnight Pacific time (9 AM Lagos).
 
 ## Terminal tools
 

@@ -237,3 +237,43 @@ def test_misrouted_count_counts_only_misrouted_households(tmp_path):
     )
     assert misrouted_count(findings, "all_children_online") == 1
     assert misrouted_count(findings, "missed_meal") == 0
+
+
+def test_fix_meaning_passes_the_busy_notice_through_and_returns_busy_message(tmp_path):
+    form, review, answers = sample_ready(tmp_path)
+
+    class BusyClient:
+        def __init__(self):
+            self.calls = 0
+            self.busy = []
+
+        def ask(self, prompt, on_busy=None, **kwargs):
+            self.calls += 1
+            for number, wait in ((1, 5.0), (2, 15.0), (3, 30.0)):
+                if on_busy is not None:
+                    on_busy(number, wait)
+                    self.busy.append((number, wait))
+            raise RuntimeError(
+                "Gemini is busy right now. Your wording is kept. "
+                "Press Run again in a few minutes."
+            )
+
+    client = BusyClient()
+    seen = []
+    result, error = fix_meaning(
+        form,
+        review,
+        answers,
+        "all_children_online",
+        {EN: "x", FR: "y"},
+        tmp_path / "cache.json",
+        make_client=lambda model: client,
+        on_busy=lambda number, wait: seen.append((number, wait)),
+    )
+    assert result is None
+    assert client.calls == 1  # the fake itself stands for the retry loop
+    assert seen == [(1, 5.0), (2, 15.0), (3, 30.0)]
+    assert error == (
+        "Gemini is busy right now. Your wording is kept. "
+        "Press Run again in a few minutes."
+    )

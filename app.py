@@ -821,6 +821,7 @@ if step == 5:
                             unsafe_allow_html=True,
                         )
                         _left, right = st.columns([3.4, 2])
+                        busy_box = st.empty()
                         if right.button(
                             "Run again",
                             key=f"fix-meaning-run-{question.name}",
@@ -833,6 +834,12 @@ if step == 5:
                                     f"fix-meaning-{question.name}-{language}",
                                     question.labels.get(language, ""),
                                 )
+
+                            def show_busy(_try, _wait):
+                                # Shown while waiting to retry a 503.
+                                busy_box.info("Gemini is busy, trying again...")
+
+                            st.session_state.pop("fix_error", None)
                             result, error = fix_meaning(
                                 form,
                                 review,
@@ -840,10 +847,13 @@ if step == 5:
                                 question.name,
                                 new_labels,
                                 CACHE,
+                                on_busy=show_busy,
                             )
+                            busy_box.empty()
                             if error is not None:
                                 st.session_state.fix_error = error
                             else:
+                                st.session_state.pop("fix_error", None)
                                 fix_results[("meaning", question.name)] = result
                             st.rerun()
                         result = fix_results.get(("meaning", question.name))

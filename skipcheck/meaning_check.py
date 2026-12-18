@@ -369,6 +369,9 @@ BATCH_SIZE = 10
 # No single Gemini call may wait longer than this.
 GEMINI_TIMEOUT_SECONDS = 30.0
 
+# How long to wait before each retry when Gemini answers 503 (servers busy).
+BUSY_WAITS = (5.0, 15.0, 30.0)
+
 
 def _daily_limit_message(error):
     """A plain message when a 429 means the free-tier daily limit is used
@@ -455,10 +458,15 @@ class GeminiClient:
         retries: int = 3,
         wait_seconds: float = 30.0,
         connection_wait_seconds: float = 2.0,
+        busy_waits=BUSY_WAITS,
+        on_busy=None,
     ) -> str:
         from google.genai.errors import APIError
 
-        for attempt in range(1, retries + 1):
+        attempts = 0
+        busy_tries = 0
+        while True:
+            attempts += 1
             try:
                 response = _call_with_time_limit(
                     lambda: self._client.models.generate_content(
@@ -475,15 +483,23 @@ class GeminiClient:
                     daily = _daily_limit_message(error)
                     if daily is not None:
                         raise GeminiUnavailable(daily) from error
-                    if attempt < retries:
+                    if attempts < retries:
                         # Too many requests at once: wait and try again.
                         time.sleep(wait_seconds)
                         continue
                 if code == 503:
+                    # Servers busy: wait and try again a few times before
+                    # giving up.  "on_busy(try, wait)" lets a screen say so.
+                    if busy_tries < len(busy_waits):
+                        wait = busy_waits[busy_tries]
+                        busy_tries += 1
+                        if on_busy is not None:
+                            on_busy(busy_tries, wait)
+                        time.sleep(wait)
+                        continue
                     raise GeminiUnavailable(
-                        "Gemini's servers are busy right now (error 503). "
-                        "Nothing was saved, so running the same command again in a "
-                        "few minutes costs nothing."
+                        "Gemini is busy right now. Your wording is kept. "
+                        "Press Run again in a few minutes."
                     ) from error
                 raise GeminiUnavailable(
                     f"Gemini refused the request (error {code}). Check that the key "
@@ -492,7 +508,7 @@ class GeminiClient:
             except Exception as error:
                 if not _is_connection_error(error):
                     raise
-                if attempt < retries:
+                if attempts < retries:
                     # The connection dropped or timed out: wait briefly, try again.
                     time.sleep(connection_wait_seconds)
                     continue
@@ -501,7 +517,6 @@ class GeminiClient:
                     "Nothing was saved for that question, so running the same command "
                     "again may fix it."
                 ) from error
-        raise GeminiUnavailable("Gemini did not answer after several tries.")
 
 
 # --- the checker --------------------------------------------------------------
@@ -537,13 +552,14 @@ class MeaningChecker:
                 return self._answer_from(question, self.cache[legacy_key], from_cache=True), key
         return None, key
 
-    def check(self, question, options, use_legacy: bool = True) -> Answer:
+    def check(self, question, options, use_legacy: bool = True, on_busy=None) -> Answer:
         """One question's answer.  use_legacy=False asks Gemini again even if
-        an older saved answer exists (used to get example answers)."""
+        an older saved answer exists (used to get example answers).  "on_busy"
+        is called while waiting to retry a 503 (Gemini busy)."""
         answer, key = self._lookup(question, options, use_legacy)
         if answer is not None:
             return answer
-        return self._check_one(question, options, key)
+        return self._check_one(question, options, key, on_busy)
 
     def check_many(self, pairs, on_result=None, on_ask=None) -> dict:
         """Check several questions, sending Gemini as few requests as possible.
@@ -622,9 +638,13 @@ class MeaningChecker:
                     on_result(question, answer)
         return results
 
-    def _check_one(self, question, options, key) -> Answer:
+    def _check_one(self, question, options, key, on_busy=None) -> Answer:
         client = self._make_client(self.model)
-        raw = client.ask(build_prompt(question, options))
+        prompt = build_prompt(question, options)
+        if on_busy is None:
+            raw = client.ask(prompt)
+        else:
+            raw = client.ask(prompt, on_busy=on_busy)
         # Save at once: free-tier calls are limited and shouldn't be lost.
         with self._lock:
             self.cache[key] = raw

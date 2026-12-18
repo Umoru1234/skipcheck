@@ -350,12 +350,22 @@ def patch_gemini(monkeypatch, models, cache_file, timeout_seconds=0.05):
             self.models = models
 
     class NoWaitGemini(meaning_check.GeminiClient):
-        def ask(self, prompt, retries=3, wait_seconds=0.0, connection_wait_seconds=0.0):
+        def ask(
+            self,
+            prompt,
+            retries=3,
+            wait_seconds=0.0,
+            connection_wait_seconds=0.0,
+            busy_waits=(0.0, 0.0, 0.0),
+            on_busy=None,
+        ):
             return super().ask(
                 prompt,
                 retries=retries,
                 wait_seconds=wait_seconds,
                 connection_wait_seconds=connection_wait_seconds,
+                busy_waits=busy_waits,
+                on_busy=on_busy,
             )
 
     real_checker = meaning_check.MeaningChecker
@@ -1242,3 +1252,119 @@ def test_faq_header_has_title_left_and_active_half_highlighted(tmp_path):
     at.run()
     buttons = {b.label: b for b in at.button if b.label in ("Expand all", "Collapse all")}
     assert buttons["Collapse all"].proto.type == "primary"
+
+
+def test_fix_step_retries_busy_503_and_shows_trying_again_while_waiting(
+    tmp_path, monkeypatch
+):
+    import streamlit
+    from google.genai.errors import ClientError
+
+    form = read_form(SAMPLE)
+
+    class BusyThenOkModels:
+        def __init__(self):
+            self.calls = 0
+
+        def generate_content(self, **kwargs):
+            self.calls += 1
+            if self.calls <= 2:
+                raise ClientError(
+                    503, {"error": {"message": "The model is overloaded."}}, None
+                )
+            return type("Reply", (), {"text": reply_json(form.languages, "SAME MEANING")})()
+
+    models = BusyThenOkModels()
+    at, _form = page_ready_to_fix(tmp_path)
+    patch_gemini(monkeypatch, models, tmp_path / "cache.json")
+    shown = []
+    real_empty = streamlit.empty
+
+    class RecordingBox:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def info(self, text, *args, **kwargs):
+            shown.append(text)
+            return self._inner.info(text, *args, **kwargs)
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+    monkeypatch.setattr(
+        streamlit, "empty", lambda *a, **k: RecordingBox(real_empty(*a, **k))
+    )
+    at.run()
+    assert not at.exception
+    input_by_key(at, f"fix-meaning-all_children_online-{FR}").set_value(
+        "Votre ménage a-t-il accès à Internet à domicile pour chaque enfant ?"
+    )
+    next(b for b in at.button if b.key == "fix-meaning-run-all_children_online").click()
+    at.run()
+
+    assert not at.exception
+    assert models.calls == 3  # two 503s, then an answer
+    assert shown == ["Gemini is busy, trying again...", "Gemini is busy, trying again..."]
+    text = "\n".join(page_text(at))
+    assert "Before: 1 household skipped. After: 0 skipped." in text
+    assert "Gemini is busy right now" not in text
+    assert not any("busy" in i.value.lower() for i in at.info)
+
+
+def test_fix_step_busy_message_keeps_wording_and_clears_on_a_later_success(
+    tmp_path, monkeypatch
+):
+    from google.genai.errors import ClientError
+
+    form = read_form(SAMPLE)
+
+    class BusyModels:
+        def __init__(self):
+            self.calls = 0
+            self.busy = True
+
+        def generate_content(self, **kwargs):
+            self.calls += 1
+            if self.busy:
+                raise ClientError(
+                    503, {"error": {"message": "The model is overloaded."}}, None
+                )
+            return type("Reply", (), {"text": reply_json(form.languages, "SAME MEANING")})()
+
+    models = BusyModels()
+    at, _form = page_ready_to_fix(tmp_path)
+    patch_gemini(monkeypatch, models, tmp_path / "cache.json")
+    at.run()
+    assert not at.exception
+    box_key = f"fix-meaning-all_children_online-{FR}"
+    input_by_key(at, box_key).set_value("Nouvelle formulation pour la question ?")
+    run_button = next(
+        b for b in at.button if b.key == "fix-meaning-run-all_children_online"
+    )
+    run_button.click()
+    at.run()
+
+    assert not at.exception
+    assert models.calls == 4  # one try plus three retries, then give up
+    calm = "\n".join(i.value for i in at.info)
+    assert calm == (
+        "Gemini is busy right now. Your wording is kept. "
+        "Press Run again in a few minutes."
+    )
+    text = "\n".join(page_text(at))
+    assert "running the same command" not in text
+    assert "same command" not in text
+    # the edited wording is kept in the box
+    assert input_by_key(at, box_key).value == "Nouvelle formulation pour la question ?"
+
+    # a later Run again succeeds: the old message is gone
+    models.busy = False
+    next(b for b in at.button if b.key == "fix-meaning-run-all_children_online").click()
+    at.run()
+
+    assert not at.exception
+    assert not any("busy" in i.value.lower() for i in at.info)
+    text = "\n".join(page_text(at))
+    assert "Gemini is busy right now" not in text
+    assert "Before: 1 household skipped. After: 0 skipped." in text
+    assert input_by_key(at, box_key).value == "Nouvelle formulation pour la question ?"

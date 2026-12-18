@@ -660,3 +660,57 @@ def test_old_cache_entries_keep_working_and_reask_one_question_only(tmp_path):
     )
     assert again.from_cache is True  # the fresh answer is now the saved one
     assert shared["client"].calls == 1
+
+
+# --- 503 servers busy: wait and retry, then a calm message ---------------------
+
+def _busy_error():
+    from google.genai.errors import ClientError
+
+    return ClientError(503, {"error": {"message": "The model is overloaded."}}, None)
+
+
+def test_busy_503_retries_after_5_15_and_30_seconds_and_then_succeeds(monkeypatch):
+    from skipcheck import meaning_check
+
+    calls = {"n": 0}
+
+    def generate():
+        calls["n"] += 1
+        if calls["n"] <= 3:
+            raise _busy_error()
+        return type("Reply", (), {"text": "fine"})()
+
+    _patch_genai(monkeypatch, generate)
+    slept = []
+    monkeypatch.setattr(meaning_check.time, "sleep", lambda seconds: slept.append(seconds))
+    seen = []
+    client = GeminiClient(GEMINI_MODEL, "not-a-real-key")
+    assert client.ask("hello", on_busy=lambda n, wait: seen.append((n, wait))) == "fine"
+    assert calls["n"] == 4  # one try plus three retries
+    assert slept == [5.0, 15.0, 30.0]
+    assert seen == [(1, 5.0), (2, 15.0), (3, 30.0)]
+
+
+def test_busy_503_still_busy_gives_the_calm_message(monkeypatch):
+    from skipcheck import meaning_check
+
+    calls = {"n": 0}
+
+    def generate():
+        calls["n"] += 1
+        raise _busy_error()
+
+    _patch_genai(monkeypatch, generate)
+    slept = []
+    monkeypatch.setattr(meaning_check.time, "sleep", lambda seconds: slept.append(seconds))
+    client = GeminiClient(GEMINI_MODEL, "not-a-real-key")
+    with pytest.raises(GeminiUnavailable) as caught:
+        client.ask("hello")
+    assert calls["n"] == 4  # one try plus three retries, then give up
+    assert slept == [5.0, 15.0, 30.0]
+    assert str(caught.value) == (
+        "Gemini is busy right now. Your wording is kept. "
+        "Press Run again in a few minutes."
+    )
+    assert "same command" not in str(caught.value)

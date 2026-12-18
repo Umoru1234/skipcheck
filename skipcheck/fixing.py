@@ -77,12 +77,15 @@ def fix_meaning(
     new_labels,
     cache_path,
     make_client=None,
+    on_busy=None,
 ):
     """Re-check one edited wording with Gemini and re-run its households.
 
     Returns (FixResult, None) on success, or (None, plain message) when
     Gemini could not be asked (for example the free daily limit is used
-    up).  The original question, form and review are never changed.
+    up, or Gemini stayed busy after retrying).  "on_busy(try, wait)" is
+    called while waiting to retry a 503.  The original question, form and
+    review are never changed.
     """
     question = _question_named(form, question_name)
     options = form.choice_lists.get(question.choice_list, {})
@@ -98,7 +101,7 @@ def fix_meaning(
     edited = replace(question, labels=dict(new_labels))
     checker = meaning_check.MeaningChecker(cache_path, make_client=make_client)
     try:
-        new_answer = checker.check(edited, options)
+        new_answer = checker.check(edited, options, on_busy=on_busy)
     except RuntimeError as error:
         return None, str(error)
 

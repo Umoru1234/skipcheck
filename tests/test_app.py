@@ -355,7 +355,6 @@ def patch_gemini(monkeypatch, models, cache_file, timeout_seconds=0.05):
             prompt,
             retries=3,
             wait_seconds=0.0,
-            connection_wait_seconds=0.0,
             busy_waits=(0.0, 0.0, 0.0),
             on_busy=None,
         ):
@@ -363,7 +362,6 @@ def patch_gemini(monkeypatch, models, cache_file, timeout_seconds=0.05):
                 prompt,
                 retries=retries,
                 wait_seconds=wait_seconds,
-                connection_wait_seconds=connection_wait_seconds,
                 busy_waits=busy_waits,
                 on_busy=on_busy,
             )
@@ -445,7 +443,7 @@ def test_dropped_connection_never_crashes_results_on_sample_form(tmp_path, monke
     goto_step(at, 3)  # Run households
 
     assert not at.exception
-    assert models.calls == 3  # three tries, then a plain message
+    assert models.calls == 4  # one try plus three retries, then a plain message
     assert at.session_state["gemini_unreachable"] == ["all_children_online"]
     text = "\n".join(page_text(at))
     assert UNTESTABLE_NOTE in text
@@ -474,7 +472,7 @@ def test_gemini_call_that_never_answers_times_out_instead_of_hanging(
 
     assert not at.exception
     assert elapsed < 10  # it gave up instead of hanging
-    assert models.calls == 3  # three tries, each cut off at the time limit
+    assert models.calls == 4  # one try plus three retries, each cut off at the time limit
     assert at.session_state["gemini_unreachable"] == ["all_children_online"]
     text = "\n".join(page_text(at))
     assert UNTESTABLE_NOTE in text
@@ -637,7 +635,7 @@ def test_dropped_connection_on_made_up_form_never_crashes(
     press_run_meaning_check(at)
 
     assert not at.exception
-    assert models.calls == 3
+    assert models.calls == 4  # one try plus three retries
     assert at.session_state["gemini_unreachable"] == ["sold_produce"]
     assert any("Gemini couldn't be reached" in e.value for e in at.error)
     goto_step(at, 3)  # step 3 is not ready: no answers yet
@@ -1507,3 +1505,78 @@ def test_main_meaning_check_that_stays_busy_shows_the_calm_message(
     )
     assert "Check that the key" not in errors
     assert at.session_state["gemini_unreachable"] == ["all_children_online"]
+
+
+def test_fix_step_retries_a_timeout_like_busy_and_shows_trying_again(
+    tmp_path, monkeypatch
+):
+    import streamlit
+
+    form = read_form(SAMPLE)
+
+    class SlowOnceModels:
+        def __init__(self):
+            self.calls = 0
+
+        def generate_content(self, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                time.sleep(0.3)  # longer than the test time limit of 0.05 s
+            return type("Reply", (), {"text": reply_json(form.languages, "SAME MEANING")})()
+
+    models = SlowOnceModels()
+    at, _form = page_ready_to_fix(tmp_path)
+    patch_gemini(monkeypatch, models, tmp_path / "cache.json")
+    shown = []
+    real_empty = streamlit.empty
+
+    class RecordingBox:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def info(self, text, *args, **kwargs):
+            shown.append(text)
+            return self._inner.info(text, *args, **kwargs)
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+    monkeypatch.setattr(
+        streamlit, "empty", lambda *a, **k: RecordingBox(real_empty(*a, **k))
+    )
+    at.run()
+    assert not at.exception
+    input_by_key(at, f"fix-meaning-all_children_online-{FR}").set_value(
+        "Votre ménage a-t-il accès à Internet à domicile pour chaque enfant ?"
+    )
+    next(b for b in at.button if b.key == "fix-meaning-run-all_children_online").click()
+    at.run()
+
+    assert not at.exception
+    assert models.calls == 2  # one timeout, then an answer
+    assert shown == ["Gemini is busy, trying again..."]
+    text = "\n".join(page_text(at))
+    assert "Before: 1 household skipped. After: 0 skipped." in text
+    assert "couldn't be reached" not in text
+
+
+def test_fix_step_dropped_connection_says_press_run_again(tmp_path, monkeypatch):
+    models = DisconnectingModels()
+    at, _form = page_ready_to_fix(tmp_path)
+    patch_gemini(monkeypatch, models, tmp_path / "cache.json")
+    at.run()
+    assert not at.exception
+    input_by_key(at, f"fix-meaning-all_children_online-{FR}").set_value(
+        "Nouvelle formulation pour la question ?"
+    )
+    next(b for b in at.button if b.key == "fix-meaning-run-all_children_online").click()
+    at.run()
+
+    assert not at.exception
+    assert models.calls == 4  # one try plus three retries
+    calm = "\n".join(i.value for i in at.info)
+    assert calm == (
+        "Gemini couldn't be reached: the connection dropped or timed out. "
+        "Nothing was saved for that question, so press Run again."
+    )
+    assert "same command" not in calm

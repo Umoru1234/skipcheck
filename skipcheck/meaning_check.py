@@ -366,8 +366,10 @@ def _is_connection_error(error) -> bool:
 # How many questions go into one Gemini request.
 BATCH_SIZE = 10
 
-# No single Gemini call may wait longer than this.
-GEMINI_TIMEOUT_SECONDS = 30.0
+# No single Gemini call may wait longer than this.  A real request for one
+# question was measured at about 43 seconds, so 90 gives Gemini room to
+# answer instead of cutting a slow reply off as a timeout.
+GEMINI_TIMEOUT_SECONDS = 90.0
 
 # How long to wait before each retry when Gemini is busy.
 BUSY_WAITS = (5.0, 15.0, 30.0)
@@ -469,7 +471,6 @@ class GeminiClient:
         prompt: str,
         retries: int = 3,
         wait_seconds: float = 30.0,
-        connection_wait_seconds: float = 2.0,
         busy_waits=BUSY_WAITS,
         on_busy=None,
     ) -> str:
@@ -523,14 +524,18 @@ class GeminiClient:
             except Exception as error:
                 if not _is_connection_error(error):
                     raise
-                if attempts < retries:
-                    # The connection dropped or timed out: wait briefly, try again.
-                    time.sleep(connection_wait_seconds)
+                # A dropped connection or a timeout is treated like Gemini
+                # being busy: wait and try again the same way.
+                if busy_tries < len(busy_waits):
+                    wait = busy_waits[busy_tries]
+                    busy_tries += 1
+                    if on_busy is not None:
+                        on_busy(busy_tries, wait)
+                    time.sleep(wait)
                     continue
                 raise GeminiUnavailable(
                     "Gemini couldn't be reached: the connection dropped or timed out. "
-                    "Nothing was saved for that question, so running the same command "
-                    "again may fix it."
+                    "Nothing was saved for that question, so press Run again."
                 ) from error
 
 

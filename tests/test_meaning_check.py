@@ -477,29 +477,36 @@ def _patch_genai(monkeypatch, generate_content):
     monkeypatch.setattr(genai, "Client", lambda **kwargs: FakeGenai())
 
 
-def test_dropped_connection_retries_and_then_succeeds(monkeypatch):
+def test_dropped_connection_retries_like_busy_and_then_succeeds(monkeypatch):
     import httpx2
+    from skipcheck import meaning_check
 
     calls = {"n": 0}
 
     def generate():
         calls["n"] += 1
-        if calls["n"] < 3:
+        if calls["n"] <= 3:
             raise httpx2.RemoteProtocolError(
                 "Server disconnected without sending a response"
             )
         return type("Reply", (), {"text": "fine"})()
 
     _patch_genai(monkeypatch, generate)
+    slept = []
+    monkeypatch.setattr(meaning_check.time, "sleep", lambda s: slept.append(s))
+    seen = []
     client = GeminiClient(GEMINI_MODEL, "not-a-real-key")
-    assert client.ask("hello", connection_wait_seconds=0) == "fine"
-    assert calls["n"] == 3
+    assert client.ask("hello", on_busy=lambda n, w: seen.append((n, w))) == "fine"
+    assert calls["n"] == 4
+    assert slept == [5.0, 15.0, 30.0]  # the same waits as a busy Gemini
+    assert seen == [(1, 5.0), (2, 15.0), (3, 30.0)]
 
 
-def test_dropped_connection_gives_up_with_plain_message_after_three_tries(
+def test_dropped_connection_gives_up_with_plain_message_after_three_retries(
     monkeypatch,
 ):
     import httpx2
+    from skipcheck import meaning_check
 
     calls = {"n": 0}
 
@@ -510,15 +517,22 @@ def test_dropped_connection_gives_up_with_plain_message_after_three_tries(
         )
 
     _patch_genai(monkeypatch, generate)
+    slept = []
+    monkeypatch.setattr(meaning_check.time, "sleep", lambda s: slept.append(s))
     client = GeminiClient(GEMINI_MODEL, "not-a-real-key")
     with pytest.raises(GeminiUnavailable) as caught:
-        client.ask("hello", connection_wait_seconds=0)
-    assert calls["n"] == 3
-    assert "couldn't be reached" in str(caught.value)
+        client.ask("hello")
+    assert calls["n"] == 4  # one try plus three retries
+    assert slept == [5.0, 15.0, 30.0]
+    message = str(caught.value)
+    assert "couldn't be reached" in message
+    assert "press Run again" in message
+    assert "same command" not in message
 
 
-def test_timeout_also_retries(monkeypatch):
+def test_timeout_also_retries_like_busy(monkeypatch):
     import httpx2
+    from skipcheck import meaning_check
 
     calls = {"n": 0}
 
@@ -529,12 +543,17 @@ def test_timeout_also_retries(monkeypatch):
         return type("Reply", (), {"text": "fine"})()
 
     _patch_genai(monkeypatch, generate)
+    slept = []
+    monkeypatch.setattr(meaning_check.time, "sleep", lambda s: slept.append(s))
     client = GeminiClient(GEMINI_MODEL, "not-a-real-key")
-    assert client.ask("hello", connection_wait_seconds=0) == "fine"
+    assert client.ask("hello") == "fine"
     assert calls["n"] == 2
+    assert slept == [5.0]
 
 
 def test_call_that_never_answers_times_out_retries_and_gives_up(monkeypatch):
+    from skipcheck import meaning_check
+
     never = threading.Event()
     calls = {"n": 0}
 
@@ -543,19 +562,24 @@ def test_call_that_never_answers_times_out_retries_and_gives_up(monkeypatch):
         never.wait()  # the fake endpoint never answers
 
     _patch_genai(monkeypatch, generate)
+    slept = []
+    monkeypatch.setattr(meaning_check.time, "sleep", lambda s: slept.append(s))
     client = GeminiClient(GEMINI_MODEL, "not-a-real-key", timeout_seconds=0.05)
     started = time.monotonic()
     with pytest.raises(GeminiUnavailable) as caught:
-        client.ask("hello", connection_wait_seconds=0)
+        client.ask("hello")
     elapsed = time.monotonic() - started
     never.set()  # let the stuck fake calls finish
 
-    assert calls["n"] == 3  # three tries, each cut off at the time limit
+    assert calls["n"] == 4  # one try plus three retries, each cut off at the time limit
+    assert slept == [5.0, 15.0, 30.0]
     assert elapsed < 5  # it gave up instead of hanging
     assert "couldn't be reached" in str(caught.value)
 
 
 def test_call_that_hangs_once_is_retried_and_then_answers(monkeypatch):
+    from skipcheck import meaning_check
+
     never = threading.Event()
     calls = {"n": 0}
 
@@ -566,10 +590,13 @@ def test_call_that_hangs_once_is_retried_and_then_answers(monkeypatch):
         return type("Reply", (), {"text": "fine"})()
 
     _patch_genai(monkeypatch, generate)
+    slept = []
+    monkeypatch.setattr(meaning_check.time, "sleep", lambda s: slept.append(s))
     client = GeminiClient(GEMINI_MODEL, "not-a-real-key", timeout_seconds=0.05)
-    assert client.ask("hello", connection_wait_seconds=0) == "fine"
+    assert client.ask("hello") == "fine"
     never.set()
     assert calls["n"] == 2
+    assert slept == [5.0]
 
 
 def test_client_hands_the_time_limit_to_the_library(monkeypatch):
@@ -587,8 +614,8 @@ def test_client_hands_the_time_limit_to_the_library(monkeypatch):
 
     monkeypatch.setattr(genai, "Client", fake_client)
     client = GeminiClient(GEMINI_MODEL, "not-a-real-key")
-    assert client.timeout_seconds == 30.0
-    assert seen["http_options"] == {"timeout": 30000}
+    assert client.timeout_seconds == 90.0  # a slow real reply took about 43 seconds
+    assert seen["http_options"] == {"timeout": 90000}
 
 
 def test_unexpected_errors_are_not_swallowed(monkeypatch):
@@ -598,7 +625,7 @@ def test_unexpected_errors_are_not_swallowed(monkeypatch):
     _patch_genai(monkeypatch, generate)
     client = GeminiClient(GEMINI_MODEL, "not-a-real-key")
     with pytest.raises(ValueError):
-        client.ask("hello", connection_wait_seconds=0)
+        client.ask("hello")
 
 
 # --- the example household's answers -------------------------------------------

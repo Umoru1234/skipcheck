@@ -443,7 +443,7 @@ def test_dropped_connection_never_crashes_results_on_sample_form(tmp_path, monke
     goto_step(at, 3)  # Run households
 
     assert not at.exception
-    assert models.calls == 4  # one try plus three retries, then a plain message
+    assert models.calls == 2  # one try plus one retry, then a plain message
     assert at.session_state["gemini_unreachable"] == ["all_children_online"]
     text = "\n".join(page_text(at))
     assert UNTESTABLE_NOTE in text
@@ -472,7 +472,7 @@ def test_gemini_call_that_never_answers_times_out_instead_of_hanging(
 
     assert not at.exception
     assert elapsed < 10  # it gave up instead of hanging
-    assert models.calls == 4  # one try plus three retries, each cut off at the time limit
+    assert models.calls == 2  # one try plus one retry, each cut off at the time limit
     assert at.session_state["gemini_unreachable"] == ["all_children_online"]
     text = "\n".join(page_text(at))
     assert UNTESTABLE_NOTE in text
@@ -635,7 +635,7 @@ def test_dropped_connection_on_made_up_form_never_crashes(
     press_run_meaning_check(at)
 
     assert not at.exception
-    assert models.calls == 4  # one try plus three retries
+    assert models.calls == 2  # one try plus one retry
     assert at.session_state["gemini_unreachable"] == ["sold_produce"]
     assert any("Gemini couldn't be reached" in e.value for e in at.error)
     goto_step(at, 3)  # step 3 is not ready: no answers yet
@@ -1573,10 +1573,120 @@ def test_fix_step_dropped_connection_says_press_run_again(tmp_path, monkeypatch)
     at.run()
 
     assert not at.exception
-    assert models.calls == 4  # one try plus three retries
+    assert models.calls == 2  # one try plus one retry
     calm = "\n".join(i.value for i in at.info)
     assert calm == (
         "Gemini couldn't be reached: the connection dropped or timed out. "
         "Nothing was saved for that question, so press Run again."
     )
     assert "same command" not in calm
+
+
+# --- the Gemini request counter on the page ------------------------------------
+
+def test_page_shows_requests_left_and_warns_when_three_or_fewer_are_left(tmp_path):
+    from skipcheck import meaning_check
+
+    at, _form = make_page(tmp_path, step=2)
+    at.run()
+    assert not at.exception
+    text = "\n".join(page_text(at))
+    assert "Gemini requests left today: about 20 of 20" in text
+    assert not any("left today" in w.value for w in at.warning)
+
+    # 17 used -> 3 left: gentle warning before Run meaning check
+    meaning_check.record_request(17)
+    at.run()
+    text = "\n".join(page_text(at))
+    assert "Gemini requests left today: about 3 of 20" in text
+    warn = "\n".join(w.value for w in at.warning)
+    assert "Only about 3 Gemini requests left today" in warn
+    assert "midnight Pacific time (9 AM Lagos)" in warn
+
+    # 19 used -> 1 left: warns before Run again on the fix step
+    meaning_check.record_request(2)
+    at2, _form = page_ready_to_fix(tmp_path)
+    at2.run()
+    assert "about 1 of 20" in "\n".join(page_text(at2))
+    assert any(
+        "Only about 1 Gemini request left today" in w.value for w in at2.warning
+    )
+
+    # 20 used -> 0 left: says no requests are left
+    meaning_check.record_request(1)
+    at2.run()
+    assert "about 0 of 20" in "\n".join(page_text(at2))
+    assert any("No Gemini requests left today" in w.value for w in at2.warning)
+
+
+def test_requests_left_line_drops_after_a_fake_run_with_retries(tmp_path, monkeypatch):
+    from google.genai.errors import ClientError
+
+    form = read_form(SAMPLE)
+
+    class BusyTwiceModels:
+        def __init__(self):
+            self.calls = 0
+
+        def generate_content(self, **kwargs):
+            self.calls += 1
+            if self.calls <= 2:
+                raise ClientError(503, {"error": {"message": "busy"}}, None)
+            return type("Reply", (), {"text": reply_json(form.languages, "SAME MEANING")})()
+
+    models = BusyTwiceModels()
+    at, _form = page_ready_to_fix(tmp_path)
+    patch_gemini(monkeypatch, models, tmp_path / "cache.json")
+    at.run()
+    assert "Gemini requests left today: about 20 of 20" in "\n".join(page_text(at))
+
+    input_by_key(at, f"fix-meaning-all_children_online-{FR}").set_value(
+        "Votre ménage a-t-il accès à Internet à domicile pour chaque enfant ?"
+    )
+    next(b for b in at.button if b.key == "fix-meaning-run-all_children_online").click()
+    at.run()
+
+    assert not at.exception
+    assert models.calls == 3  # two 503s, then an answer
+    text = "\n".join(page_text(at))
+    assert "Gemini requests left today: about 17 of 20" in text
+    assert "Before: 1 household skipped. After: 0 skipped." in text
+
+
+def test_daily_limit_error_sets_requests_left_to_zero_on_the_page(tmp_path, monkeypatch):
+    from google.genai.errors import ClientError
+
+    class DailyLimitModels:
+        def __init__(self):
+            self.calls = 0
+
+        def generate_content(self, **kwargs):
+            self.calls += 1
+            raise ClientError(
+                429,
+                {
+                    "error": {
+                        "message": (
+                            "Generate content requests per day limit exceeded on "
+                            "Free Tier. Please retry in 20h58m37s."
+                        )
+                    }
+                },
+                None,
+            )
+
+    models = DailyLimitModels()
+    at, _form = page_ready_to_fix(tmp_path)
+    patch_gemini(monkeypatch, models, tmp_path / "cache.json")
+    at.run()
+    input_by_key(at, f"fix-meaning-all_children_online-{FR}").set_value(
+        "Nouvelle formulation pour la question ?"
+    )
+    next(b for b in at.button if b.key == "fix-meaning-run-all_children_online").click()
+    at.run()
+
+    assert not at.exception
+    assert models.calls == 1
+    assert "Gemini requests left today: about 0 of 20" in "\n".join(page_text(at))
+    assert any("No Gemini requests left today" in w.value for w in at.warning)
+    assert any("free daily limit is used up" in i.value for i in at.info)

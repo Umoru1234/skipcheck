@@ -15,10 +15,12 @@ from skipcheck.page_style import (
     footer_html,
     households_table_html,
     labels_table_html,
+    low_requests_text,
     misrouted_banner_text,
     number_cards_html,
     page_css,
     readings_table_html,
+    requests_left_text,
     summary_line_html,
     table_badge,
     top_bar_html,
@@ -445,3 +447,14 @@ def test_faq_header_controls_are_a_joined_pill_and_heading_links_are_hidden():
         assert "border-radius: 0 999px 999px 0" in joined
         active = joined.split('button[kind="primary"]')[1].split("}")[0]
         assert "background:" in active and "color:" in active and "font-weight: 700" in active
+
+
+def test_requests_left_line_and_low_warning_words():
+    assert requests_left_text(20) == "Gemini requests left today: about 20 of 20"
+    assert requests_left_text(0) == "Gemini requests left today: about 0 of 20"
+    assert "Only about 1 Gemini request left today" in low_requests_text(1)
+    assert "Only about 3 Gemini requests left today" in low_requests_text(3)
+    assert "midnight Pacific time (9 AM Lagos)" in low_requests_text(2)
+    assert low_requests_text(0).startswith("No Gemini requests left today")
+    for theme in ("light", "dark"):
+        assert ".sc-requests-line" in page_css(theme)

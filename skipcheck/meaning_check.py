@@ -374,6 +374,9 @@ GEMINI_TIMEOUT_SECONDS = 90.0
 # How long to wait before each retry when Gemini is busy.
 BUSY_WAITS = (5.0, 15.0, 30.0)
 
+# A timeout or dropped connection is retried only once, to save requests.
+CONNECTION_WAITS = (5.0,)
+
 # Error codes that mean Gemini is busy or overloaded (including timeouts
 # and bad gateways): wait and retry, then say it is busy.
 BUSY_CODES = {500, 502, 503, 504}
@@ -385,6 +388,71 @@ BUSY_MESSAGE = (
     "Gemini is busy right now. Your wording is kept. "
     "Press Run again in a few minutes."
 )
+
+# --- the daily request counter --------------------------------------------------
+
+# Gemini's free tier allows 20 requests a day; the day resets at midnight
+# Pacific time (9 AM Lagos).  Every request the app sends is counted in a
+# small local file that is not committed, so the page can warn before the
+# limit is reached.  Google does not report the real number, so the count
+# is only "about".
+DAILY_REQUEST_LIMIT = 20
+REQUEST_LOG = Path(__file__).resolve().parents[1] / "gemini_requests.json"
+_PACIFIC = "America/Los_Angeles"
+
+
+def _pacific_today(now=None) -> str:
+    """Today's date in Pacific time (midnight Pacific is 9 AM in Lagos)."""
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+
+    now = now or datetime.now(timezone.utc)
+    return now.astimezone(ZoneInfo(_PACIFIC)).date().isoformat()
+
+
+def _log_path(path=None) -> Path:
+    return Path(REQUEST_LOG if path is None else path)
+
+
+def _read_log(path=None) -> dict:
+    """Today's record {"date": ..., "count": ...}, reset on a new Pacific day."""
+    path = _log_path(path)
+    today = _pacific_today()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("date") == today:
+            return {"date": today, "count": max(0, int(data.get("count", 0)))}
+    except (OSError, ValueError, TypeError):
+        pass
+    return {"date": today, "count": 0}
+
+
+def _write_log(record: dict, path=None) -> None:
+    path = _log_path(path)
+    try:
+        path.write_text(json.dumps(record), encoding="utf-8")
+    except OSError:
+        pass  # a counter that cannot be saved must never break a check
+
+
+def record_request(count: int = 1, path=None) -> int:
+    """Count requests sent to Gemini today and return the new total."""
+    record = _read_log(path)
+    record["count"] += count
+    _write_log(record, path)
+    return record["count"]
+
+
+def set_daily_limit_reached(path=None) -> int:
+    """Gemini said the daily limit is used up: today has 0 requests left."""
+    record = {"date": _pacific_today(), "count": DAILY_REQUEST_LIMIT}
+    _write_log(record, path)
+    return record["count"]
+
+
+def requests_left(path=None) -> int:
+    """About how many Gemini requests are left today (never below 0)."""
+    return max(0, DAILY_REQUEST_LIMIT - _read_log(path)["count"])
 
 
 def _daily_limit_message(error):
@@ -472,14 +540,18 @@ class GeminiClient:
         retries: int = 3,
         wait_seconds: float = 30.0,
         busy_waits=BUSY_WAITS,
+        connection_waits=CONNECTION_WAITS,
         on_busy=None,
     ) -> str:
         from google.genai.errors import APIError
 
         attempts = 0
         busy_tries = 0
+        connection_tries = 0
         while True:
             attempts += 1
+            # Every request that really goes to Gemini is counted, retries too.
+            record_request()
             try:
                 response = _call_with_time_limit(
                     lambda: self._client.models.generate_content(
@@ -495,6 +567,8 @@ class GeminiClient:
                 if code == 429:
                     daily = _daily_limit_message(error)
                     if daily is not None:
+                        # The daily limit is used up: 0 requests left today.
+                        set_daily_limit_reached()
                         raise GeminiUnavailable(daily) from error
                     if attempts < retries:
                         # Too many requests at once: wait and try again.
@@ -525,12 +599,12 @@ class GeminiClient:
                 if not _is_connection_error(error):
                     raise
                 # A dropped connection or a timeout is treated like Gemini
-                # being busy: wait and try again the same way.
-                if busy_tries < len(busy_waits):
-                    wait = busy_waits[busy_tries]
-                    busy_tries += 1
+                # being busy, but retried only once to save requests.
+                if connection_tries < len(connection_waits):
+                    wait = connection_waits[connection_tries]
+                    connection_tries += 1
                     if on_busy is not None:
-                        on_busy(busy_tries, wait)
+                        on_busy(connection_tries, wait)
                     time.sleep(wait)
                     continue
                 raise GeminiUnavailable(

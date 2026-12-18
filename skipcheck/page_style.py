@@ -477,6 +477,9 @@ div[data-testid="stExpander"] details {{
   border: 1px solid {p['confirmed_border']}; padding: 0.5rem 1rem;
   border-radius: 0.7rem; font-weight: 700;
 }}
+.sc-requests-line {{
+  color: {p['muted']}; font-size: 0.85rem; margin: -0.35rem 0 0.9rem 0;
+}}
 .sc-summary-line {{
   margin: 1.5rem 0 0.4rem 0; padding: 0.95rem 1.1rem; text-align: center;
   background: {p['panel_bg']}; border: 1px solid {p['card_border']};
@@ -928,6 +931,28 @@ def labels_table_html(rows) -> str:
         '<thead><tr><th>Question</th><th>Saved as "yes"</th>'
         '<th>Saved as "no"</th><th>Check</th></tr></thead>'
         f"<tbody>{''.join(body)}</tbody></table></div>"
+    )
+
+
+# --- the Gemini request counter line -------------------------------------------
+
+def requests_left_text(left: int) -> str:
+    """The small line near the top of the page.  "about", because Google
+    does not report the real number."""
+    return f"Gemini requests left today: about {left} of 20"
+
+
+def low_requests_text(left: int) -> str:
+    """A gentle warning shown when 3 or fewer requests are left today."""
+    if left <= 0:
+        return (
+            "No Gemini requests left today. The free daily limit resets at "
+            "midnight Pacific time (9 AM Lagos)."
+        )
+    word = "request" if left == 1 else "requests"
+    return (
+        f"Only about {left} Gemini {word} left today. The free daily limit "
+        "resets at midnight Pacific time (9 AM Lagos)."
     )
 
 

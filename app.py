@@ -27,7 +27,7 @@ from skipcheck.label_check import (
     language_code,
     meaning_of,
 )
-from skipcheck.meaning_check import MeaningChecker
+from skipcheck.meaning_check import MeaningChecker, requests_left
 from skipcheck.page_style import (
     DRAG_SCRIPT,
     FAQ,
@@ -38,10 +38,12 @@ from skipcheck.page_style import (
     footer_html,
     households_table_html,
     labels_table_html,
+    low_requests_text,
     misrouted_banner_text,
     number_cards_html,
     page_css,
     readings_table_html,
+    requests_left_text,
     summary_line_html,
     top_bar_html,
     verdict_words,
@@ -159,6 +161,14 @@ if nav_next.button(
 ):
     st.session_state.step = step + 1
     st.rerun()
+
+# A small line near the top: about how many Gemini requests are left today.
+requests_today_left = requests_left()
+st.markdown(
+    f'<div class="sc-requests-line">'
+    f"{html.escape(requests_left_text(requests_today_left))}</div>",
+    unsafe_allow_html=True,
+)
 
 
 # --- shared helpers -----------------------------------------------------------
@@ -358,6 +368,8 @@ if step == 2:
         controlling_names, ticked, skipped = ticked_questions()
         if controlling and not ticked:
             st.caption("Tick at least one question to run the check.")
+        if requests_today_left <= 3:
+            st.warning(low_requests_text(requests_today_left))
 
         if st.button(
             "Run meaning check", type="primary", disabled=bool(controlling) and not ticked
@@ -805,6 +817,8 @@ if step == 5:
 
             if meaning_targets:
                 st.markdown("#### Meaning changed questions")
+                if requests_today_left <= 3:
+                    st.warning(low_requests_text(requests_today_left))
                 for question in meaning_targets:
                     with st.container(key=f"fix-card-meaning-{question.name}"):
                         st.markdown(

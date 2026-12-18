@@ -86,8 +86,9 @@ Thumbs.db
 *.pem
 secrets.json
 
-# Gemini answers kept between runs (local only)
+# Gemini answers and request count kept between runs (local only)
 gemini_cache.json
+gemini_requests.json
 
 # Decisions for forms uploaded to the web page that aren't in the project
 reviews/

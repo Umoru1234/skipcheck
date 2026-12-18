@@ -477,7 +477,7 @@ def _patch_genai(monkeypatch, generate_content):
     monkeypatch.setattr(genai, "Client", lambda **kwargs: FakeGenai())
 
 
-def test_dropped_connection_retries_like_busy_and_then_succeeds(monkeypatch):
+def test_dropped_connection_retries_only_once_and_then_succeeds(monkeypatch):
     import httpx2
     from skipcheck import meaning_check
 
@@ -485,7 +485,7 @@ def test_dropped_connection_retries_like_busy_and_then_succeeds(monkeypatch):
 
     def generate():
         calls["n"] += 1
-        if calls["n"] <= 3:
+        if calls["n"] == 1:
             raise httpx2.RemoteProtocolError(
                 "Server disconnected without sending a response"
             )
@@ -497,14 +497,12 @@ def test_dropped_connection_retries_like_busy_and_then_succeeds(monkeypatch):
     seen = []
     client = GeminiClient(GEMINI_MODEL, "not-a-real-key")
     assert client.ask("hello", on_busy=lambda n, w: seen.append((n, w))) == "fine"
-    assert calls["n"] == 4
-    assert slept == [5.0, 15.0, 30.0]  # the same waits as a busy Gemini
-    assert seen == [(1, 5.0), (2, 15.0), (3, 30.0)]
+    assert calls["n"] == 2  # one retry only, to save requests
+    assert slept == [5.0]
+    assert seen == [(1, 5.0)]
 
 
-def test_dropped_connection_gives_up_with_plain_message_after_three_retries(
-    monkeypatch,
-):
+def test_dropped_connection_gives_up_after_one_retry(monkeypatch):
     import httpx2
     from skipcheck import meaning_check
 
@@ -522,8 +520,8 @@ def test_dropped_connection_gives_up_with_plain_message_after_three_retries(
     client = GeminiClient(GEMINI_MODEL, "not-a-real-key")
     with pytest.raises(GeminiUnavailable) as caught:
         client.ask("hello")
-    assert calls["n"] == 4  # one try plus three retries
-    assert slept == [5.0, 15.0, 30.0]
+    assert calls["n"] == 2  # one try plus one retry
+    assert slept == [5.0]
     message = str(caught.value)
     assert "couldn't be reached" in message
     assert "press Run again" in message
@@ -571,8 +569,8 @@ def test_call_that_never_answers_times_out_retries_and_gives_up(monkeypatch):
     elapsed = time.monotonic() - started
     never.set()  # let the stuck fake calls finish
 
-    assert calls["n"] == 4  # one try plus three retries, each cut off at the time limit
-    assert slept == [5.0, 15.0, 30.0]
+    assert calls["n"] == 2  # one try plus one retry, each cut off at the time limit
+    assert slept == [5.0]
     assert elapsed < 5  # it gave up instead of hanging
     assert "couldn't be reached" in str(caught.value)
 
@@ -913,3 +911,92 @@ def test_check_many_that_stays_busy_gives_the_calm_message(tmp_path, monkeypatch
     assert checker.failure == BUSY_MESSAGE
     assert checker.unreachable == [question.name]
     assert results == {}
+
+
+# --- the daily Gemini request counter ------------------------------------------
+
+def test_request_counter_counts_and_resets_on_a_new_pacific_day(tmp_path):
+    from skipcheck import meaning_check
+
+    log = tmp_path / "requests.json"
+    assert meaning_check.requests_left(log) == 20
+    assert meaning_check.record_request(path=log) == 1
+    assert meaning_check.record_request(2, path=log) == 3
+    assert meaning_check.requests_left(log) == 17
+    assert json.loads(log.read_text(encoding="utf-8"))["count"] == 3
+
+    # yesterday's count does not carry over
+    log.write_text(json.dumps({"date": "2000-01-01", "count": 19}), encoding="utf-8")
+    assert meaning_check.requests_left(log) == 20
+    assert meaning_check.record_request(path=log) == 1
+    # a broken file is treated as zero, never a crash
+    log.write_text("not json", encoding="utf-8")
+    assert meaning_check.requests_left(log) == 20
+
+
+def test_daily_limit_reached_sets_zero_left(tmp_path):
+    from skipcheck import meaning_check
+
+    log = tmp_path / "requests.json"
+    meaning_check.record_request(4, path=log)
+    meaning_check.set_daily_limit_reached(path=log)
+    assert meaning_check.requests_left(log) == 0
+    assert meaning_check.record_request(path=log) == 21  # count may pass 20
+    assert meaning_check.requests_left(log) == 0  # but never below zero
+
+
+def test_pacific_day_resets_at_midnight_pacific_which_is_9am_lagos():
+    from datetime import datetime, timezone
+    from skipcheck.meaning_check import _pacific_today
+
+    # 07:30 UTC = 8:30 AM Lagos = 23:30 the day before in Pacific (PST, UTC-8)
+    assert _pacific_today(datetime(2026, 12, 19, 7, 30, tzinfo=timezone.utc)) == "2026-12-18"
+    # 08:30 UTC = 9:30 AM Lagos = 00:30 Pacific: the Gemini day has reset
+    assert _pacific_today(datetime(2026, 12, 19, 8, 30, tzinfo=timezone.utc)) == "2026-12-19"
+
+
+def test_every_real_request_is_counted_retries_included(tmp_path, monkeypatch):
+    from skipcheck import meaning_check
+
+    calls = {"n": 0}
+
+    def generate():
+        calls["n"] += 1
+        if calls["n"] <= 2:
+            raise _code_error(503)
+        return type("Reply", (), {"text": "fine"})()
+
+    _patch_genai(monkeypatch, generate)
+    monkeypatch.setattr(meaning_check.time, "sleep", lambda s: None)
+    client = GeminiClient(GEMINI_MODEL, "not-a-real-key")
+    assert client.ask("hello") == "fine"
+    assert calls["n"] == 3
+    log = json.loads(meaning_check.REQUEST_LOG.read_text(encoding="utf-8"))
+    assert log["count"] == 3  # one try plus two retries
+    assert meaning_check.requests_left() == 17
+
+
+def test_daily_limit_error_sets_the_counter_to_zero_left(monkeypatch):
+    from google.genai.errors import ClientError
+    from skipcheck import meaning_check
+
+    def generate():
+        raise ClientError(
+            429,
+            {
+                "error": {
+                    "message": (
+                        "Quota exceeded: Generate content requests per day limit "
+                        "exceeded on Free Tier. Please retry in 20h58m37s."
+                    )
+                }
+            },
+            None,
+        )
+
+    _patch_genai(monkeypatch, generate)
+    meaning_check.record_request(3)
+    client = GeminiClient(GEMINI_MODEL, "not-a-real-key")
+    with pytest.raises(GeminiUnavailable):
+        client.ask("hello", wait_seconds=0)
+    assert meaning_check.requests_left() == 0

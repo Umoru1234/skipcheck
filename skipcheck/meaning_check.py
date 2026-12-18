@@ -369,8 +369,20 @@ BATCH_SIZE = 10
 # No single Gemini call may wait longer than this.
 GEMINI_TIMEOUT_SECONDS = 30.0
 
-# How long to wait before each retry when Gemini answers 503 (servers busy).
+# How long to wait before each retry when Gemini is busy.
 BUSY_WAITS = (5.0, 15.0, 30.0)
+
+# Error codes that mean Gemini is busy or overloaded (including timeouts
+# and bad gateways): wait and retry, then say it is busy.
+BUSY_CODES = {500, 502, 503, 504}
+
+# Error codes that really do mean the key or model setting is wrong.
+CONFIG_CODES = {400, 401, 403, 404}
+
+BUSY_MESSAGE = (
+    "Gemini is busy right now. Your wording is kept. "
+    "Press Run again in a few minutes."
+)
 
 
 def _daily_limit_message(error):
@@ -487,9 +499,10 @@ class GeminiClient:
                         # Too many requests at once: wait and try again.
                         time.sleep(wait_seconds)
                         continue
-                if code == 503:
-                    # Servers busy: wait and try again a few times before
-                    # giving up.  "on_busy(try, wait)" lets a screen say so.
+                if code in BUSY_CODES:
+                    # Servers busy, overloaded or timed out: wait and try
+                    # again a few times before giving up.  "on_busy(try,
+                    # wait)" lets a screen say so while it waits.
                     if busy_tries < len(busy_waits):
                         wait = busy_waits[busy_tries]
                         busy_tries += 1
@@ -497,13 +510,15 @@ class GeminiClient:
                             on_busy(busy_tries, wait)
                         time.sleep(wait)
                         continue
+                    raise GeminiUnavailable(BUSY_MESSAGE) from error
+                if code in CONFIG_CODES:
                     raise GeminiUnavailable(
-                        "Gemini is busy right now. Your wording is kept. "
-                        "Press Run again in a few minutes."
+                        f"Gemini refused the request (error {code}). Check that the key "
+                        "in .env is correct and that GEMINI_MODEL names a model you can use."
                     ) from error
                 raise GeminiUnavailable(
-                    f"Gemini refused the request (error {code}). Check that the key "
-                    "in .env is correct and that GEMINI_MODEL names a model you can use."
+                    f"Gemini refused the request (error {code}). Nothing was saved, "
+                    "so trying again later costs nothing."
                 ) from error
             except Exception as error:
                 if not _is_connection_error(error):
@@ -555,13 +570,13 @@ class MeaningChecker:
     def check(self, question, options, use_legacy: bool = True, on_busy=None) -> Answer:
         """One question's answer.  use_legacy=False asks Gemini again even if
         an older saved answer exists (used to get example answers).  "on_busy"
-        is called while waiting to retry a 503 (Gemini busy)."""
+        is called while waiting to retry a busy Gemini (500, 502, 503, 504)."""
         answer, key = self._lookup(question, options, use_legacy)
         if answer is not None:
             return answer
         return self._check_one(question, options, key, on_busy)
 
-    def check_many(self, pairs, on_result=None, on_ask=None) -> dict:
+    def check_many(self, pairs, on_result=None, on_ask=None, on_busy=None) -> dict:
         """Check several questions, sending Gemini as few requests as possible.
 
         "pairs" is a list of (question, options).  Saved answers are used
@@ -575,6 +590,7 @@ class MeaningChecker:
         "on_result(question, answer)" is called each time an answer is ready.
         "on_ask(count, number, total)" is called before each Gemini request,
         so a screen can say what is happening while it waits.
+        "on_busy(try, wait)" is called while waiting to retry a busy Gemini.
         """
         self.requests_made = 0
         self.unreachable = []
@@ -606,7 +622,11 @@ class MeaningChecker:
             self.requests_made += 1
             try:
                 client = self._make_client(self.model)
-                raw = client.ask(build_batch_prompt([(q, o) for q, o, _ in chunk]))
+                prompt = build_batch_prompt([(q, o) for q, o, _ in chunk])
+                if on_busy is None:
+                    raw = client.ask(prompt)
+                else:
+                    raw = client.ask(prompt, on_busy=on_busy)
             except RuntimeError as error:
                 self.failure = str(error)
                 self.unreachable.extend(question.name for question, _, _ in chunk)

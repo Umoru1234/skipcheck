@@ -1368,3 +1368,142 @@ def test_fix_step_busy_message_keeps_wording_and_clears_on_a_later_success(
     assert "Gemini is busy right now" not in text
     assert "Before: 1 household skipped. After: 0 skipped." in text
     assert input_by_key(at, box_key).value == "Nouvelle formulation pour la question ?"
+
+
+def test_fix_step_clears_the_old_result_when_a_new_run_again_errors(
+    tmp_path, monkeypatch
+):
+    from google.genai.errors import ClientError
+
+    form = read_form(SAMPLE)
+
+    class BusySwitchModels:
+        def __init__(self):
+            self.calls = 0
+            self.busy = False
+
+        def generate_content(self, **kwargs):
+            self.calls += 1
+            if self.busy:
+                raise ClientError(
+                    503, {"error": {"message": "The model is overloaded."}}, None
+                )
+            return type("Reply", (), {"text": reply_json(form.languages, "SAME MEANING")})()
+
+    models = BusySwitchModels()
+    at, _form = page_ready_to_fix(tmp_path)
+    patch_gemini(monkeypatch, models, tmp_path / "cache.json")
+    at.run()
+    box_key = f"fix-meaning-all_children_online-{FR}"
+    input_by_key(at, box_key).set_value("Première formulation corrigée ?")
+    next(b for b in at.button if b.key == "fix-meaning-run-all_children_online").click()
+    at.run()
+    text = "\n".join(page_text(at))
+    assert "Before: 1 household skipped. After: 0 skipped." in text
+    assert f"{EN} and {FR} now ask the same question" in text
+
+    # A second Run again with a new wording hits a busy Gemini: the old
+    # result box must not sit next to the new error.
+    models.busy = True
+    input_by_key(at, box_key).set_value("Deuxième formulation corrigée ?")
+    next(b for b in at.button if b.key == "fix-meaning-run-all_children_online").click()
+    at.run()
+
+    assert not at.exception
+    text = "\n".join(page_text(at))
+    assert "Before: 1 household skipped. After: 0 skipped." not in text
+    assert "now ask the same question" not in text
+    assert "Before:" not in text
+    calm = "\n".join(i.value for i in at.info)
+    assert calm == (
+        "Gemini is busy right now. Your wording is kept. "
+        "Press Run again in a few minutes."
+    )
+    assert input_by_key(at, box_key).value == "Deuxième formulation corrigée ?"
+
+
+def test_main_meaning_check_retries_a_busy_gemini_and_shows_the_notice(
+    tmp_path, monkeypatch
+):
+    import streamlit
+    from google.genai.errors import ClientError
+
+    form = read_form(SAMPLE)
+
+    class BusyOnceModels:
+        def __init__(self):
+            self.calls = 0
+
+        def generate_content(self, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                raise ClientError(
+                    504, {"error": {"message": "Deadline exceeded"}}, None
+                )
+            return type("Reply", (), {"text": batch_reply_for(kwargs["contents"])})()
+
+    models = BusyOnceModels()
+    at, cache_file = page_for(
+        form, tmp_path, "all_children_online", omit={"all_children_online"}
+    )
+    patch_gemini(monkeypatch, models, cache_file)
+    texts = []
+    real_progress = streamlit.progress
+
+    class RecordingProgress:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def progress(self, value, text=None):
+            if text is not None:
+                texts.append(text)
+            return self._inner.progress(value, text=text)
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+    monkeypatch.setattr(
+        streamlit, "progress", lambda *a, **k: RecordingProgress(real_progress(*a, **k))
+    )
+    at.run()
+    press_run_meaning_check(at)
+
+    assert not at.exception
+    assert models.calls == 2  # one 504, then an answer
+    assert "Gemini is busy, trying again..." in texts
+    assert not at.error
+    assert at.session_state["answers"]["all_children_online"].verdict == "SAME MEANING"
+
+
+def test_main_meaning_check_that_stays_busy_shows_the_calm_message(
+    tmp_path, monkeypatch
+):
+    from google.genai.errors import ClientError
+
+    form = read_form(SAMPLE)
+
+    class AlwaysBusyModels:
+        def __init__(self):
+            self.calls = 0
+
+        def generate_content(self, **kwargs):
+            self.calls += 1
+            raise ClientError(502, {"error": {"message": "Bad gateway"}}, None)
+
+    models = AlwaysBusyModels()
+    at, cache_file = page_for(
+        form, tmp_path, "all_children_online", omit={"all_children_online"}
+    )
+    patch_gemini(monkeypatch, models, cache_file)
+    at.run()
+    press_run_meaning_check(at)
+
+    assert not at.exception
+    assert models.calls == 4  # one try plus three retries
+    errors = "\n".join(e.value for e in at.error)
+    assert errors == (
+        "Gemini is busy right now. Your wording is kept. "
+        "Press Run again in a few minutes."
+    )
+    assert "Check that the key" not in errors
+    assert at.session_state["gemini_unreachable"] == ["all_children_online"]

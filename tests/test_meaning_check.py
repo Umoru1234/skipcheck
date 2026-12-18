@@ -13,6 +13,7 @@ import pytest
 
 from skipcheck.form_reader import Question
 from skipcheck.meaning_check import (
+    BUSY_MESSAGE,
     GEMINI_MODEL,
     INSTRUCTION,
     LEGACY_JSON_SHAPE,
@@ -714,3 +715,174 @@ def test_busy_503_still_busy_gives_the_calm_message(monkeypatch):
         "Press Run again in a few minutes."
     )
     assert "same command" not in str(caught.value)
+
+
+# --- busy codes (500, 502, 503, 504) vs key/model codes -----------------------
+
+def _code_error(code):
+    from google.genai.errors import ClientError
+
+    return ClientError(code, {"error": {"message": "Something went wrong."}}, None)
+
+
+@pytest.mark.parametrize("code", [500, 502, 503, 504])
+def test_busy_codes_retry_after_5_15_and_30_seconds_and_then_succeed(
+    monkeypatch, code
+):
+    from skipcheck import meaning_check
+
+    calls = {"n": 0}
+
+    def generate():
+        calls["n"] += 1
+        if calls["n"] <= 3:
+            raise _code_error(code)
+        return type("Reply", (), {"text": "fine"})()
+
+    _patch_genai(monkeypatch, generate)
+    slept = []
+    monkeypatch.setattr(meaning_check.time, "sleep", lambda s: slept.append(s))
+    seen = []
+    client = GeminiClient(GEMINI_MODEL, "not-a-real-key")
+    assert client.ask("hello", on_busy=lambda n, w: seen.append((n, w))) == "fine"
+    assert calls["n"] == 4  # one try plus three retries
+    assert slept == [5.0, 15.0, 30.0]
+    assert seen == [(1, 5.0), (2, 15.0), (3, 30.0)]
+
+
+@pytest.mark.parametrize("code", [500, 502, 503, 504])
+def test_busy_codes_give_the_calm_busy_message_not_the_key_message(monkeypatch, code):
+    from skipcheck import meaning_check
+
+    calls = {"n": 0}
+
+    def generate():
+        calls["n"] += 1
+        raise _code_error(code)
+
+    _patch_genai(monkeypatch, generate)
+    slept = []
+    monkeypatch.setattr(meaning_check.time, "sleep", lambda s: slept.append(s))
+    client = GeminiClient(GEMINI_MODEL, "not-a-real-key")
+    with pytest.raises(GeminiUnavailable) as caught:
+        client.ask("hello")
+    assert calls["n"] == 4
+    assert slept == [5.0, 15.0, 30.0]
+    assert str(caught.value) == BUSY_MESSAGE
+    assert "key" not in str(caught.value).lower()
+    assert "model" not in str(caught.value).lower()
+
+
+@pytest.mark.parametrize("code", [400, 401, 403, 404])
+def test_key_or_model_codes_say_check_the_key_and_do_not_retry(monkeypatch, code):
+    from skipcheck import meaning_check
+
+    calls = {"n": 0}
+
+    def generate():
+        calls["n"] += 1
+        raise _code_error(code)
+
+    _patch_genai(monkeypatch, generate)
+    slept = []
+    monkeypatch.setattr(meaning_check.time, "sleep", lambda s: slept.append(s))
+    client = GeminiClient(GEMINI_MODEL, "not-a-real-key")
+    with pytest.raises(GeminiUnavailable) as caught:
+        client.ask("hello")
+    assert calls["n"] == 1
+    assert slept == []
+    message = str(caught.value)
+    assert f"error {code}" in message
+    assert "Check that the key" in message
+    assert "GEMINI_MODEL" in message
+
+
+def test_other_error_codes_do_not_blame_the_key(monkeypatch):
+    from skipcheck import meaning_check
+
+    calls = {"n": 0}
+
+    def generate():
+        calls["n"] += 1
+        raise _code_error(409)
+
+    _patch_genai(monkeypatch, generate)
+    monkeypatch.setattr(meaning_check.time, "sleep", lambda s: None)
+    client = GeminiClient(GEMINI_MODEL, "not-a-real-key")
+    with pytest.raises(GeminiUnavailable) as caught:
+        client.ask("hello")
+    assert calls["n"] == 1
+    message = str(caught.value)
+    assert "error 409" in message
+    assert "Nothing was saved" in message
+    assert "Check that the key" not in message
+
+
+def test_check_many_retries_a_busy_gemini_and_reports_it(tmp_path, monkeypatch):
+    from skipcheck import meaning_check
+
+    calls = {"n": 0}
+
+    def generate():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise _code_error(504)
+        return type("Reply", (), {"text": batch_reply_for(prompt_holder[0])})()
+
+    prompt_holder = [""]
+
+    def generate_with_prompt():
+        return generate()
+
+    _patch_genai(monkeypatch, generate_with_prompt)
+
+    class CapturingClient(GeminiClient):
+        def ask(self, prompt, **kwargs):
+            prompt_holder[0] = prompt
+            return super().ask(prompt, **kwargs)
+
+    slept = []
+    monkeypatch.setattr(meaning_check.time, "sleep", lambda s: slept.append(s))
+    question = make_question()
+    checker = MeaningChecker(
+        tmp_path / "cache.json",
+        make_client=lambda model: CapturingClient(GEMINI_MODEL, "not-a-real-key"),
+    )
+    notices = []
+    results = checker.check_many(
+        [(question, {})], on_busy=lambda n, w: notices.append((n, w))
+    )
+    assert calls["n"] == 2
+    assert slept == [5.0]
+    assert notices == [(1, 5.0)]
+    assert results[question.name].verdict == "SAME MEANING"
+    assert checker.failure is None
+
+
+def test_check_many_that_stays_busy_gives_the_calm_message(tmp_path, monkeypatch):
+    from skipcheck import meaning_check
+
+    calls = {"n": 0}
+
+    def generate():
+        calls["n"] += 1
+        raise _code_error(500)
+
+    _patch_genai(monkeypatch, generate)
+    slept = []
+    monkeypatch.setattr(meaning_check.time, "sleep", lambda s: slept.append(s))
+    question = make_question()
+    checker = MeaningChecker(
+        tmp_path / "cache.json",
+        make_client=lambda model: GeminiClient(GEMINI_MODEL, "not-a-real-key"),
+    )
+    notices = []
+    results = checker.check_many(
+        [(question, {})], on_busy=lambda n, w: notices.append((n, w))
+    )
+    assert calls["n"] == 4
+    assert slept == [5.0, 15.0, 30.0]
+    assert notices == [(1, 5.0), (2, 15.0), (3, 30.0)]
+    assert checker.failure == BUSY_MESSAGE
+    assert checker.unreachable == [question.name]
+    assert results == {}

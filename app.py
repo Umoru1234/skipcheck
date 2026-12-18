@@ -392,10 +392,16 @@ if step == 2:
                     text=f"Asking Gemini about {count} {word} (request {number} of {total})…",
                 )
 
+            def show_busy(_try, _wait):
+                progress.progress(
+                    finished[0] / len(pairs),
+                    text="Gemini is busy, trying again...",
+                )
+
             # One Gemini request per form (split at 10 questions); saved answers are
             # never re-asked and missing example-household answers are handled there.
             results = checker.check_many(
-                pairs, on_result=show_progress, on_ask=show_asking
+                pairs, on_result=show_progress, on_ask=show_asking, on_busy=show_busy
             )
             answers.update(results)
             st.session_state.gemini_unreachable = list(checker.unreachable)
@@ -839,6 +845,9 @@ if step == 5:
                                 # Shown while waiting to retry a 503.
                                 busy_box.info("Gemini is busy, trying again...")
 
+                            # Clear the old result and old error first, so a
+                            # stale box never shows next to a new error.
+                            fix_results.pop(("meaning", question.name), None)
                             st.session_state.pop("fix_error", None)
                             result, error = fix_meaning(
                                 form,
@@ -922,6 +931,8 @@ if step == 5:
                             type="primary",
                             icon="🔁",
                         ):
+                            fix_results.pop(("label", question_name, language), None)
+                            st.session_state.pop("fix_error", None)
                             fix_results[("label", question_name, language)] = fix_label(
                                 form,
                                 question_name,

@@ -84,8 +84,8 @@ def fix_meaning(
     Returns (FixResult, None) on success, or (None, plain message) when
     Gemini could not be asked (for example the free daily limit is used
     up, or Gemini stayed busy after retrying).  "on_busy(try, wait)" is
-    called while waiting to retry a 503.  The original question, form and
-    review are never changed.
+    called while waiting to retry a busy Gemini.  The original question,
+    form and review are never changed.
     """
     question = _question_named(form, question_name)
     options = form.choice_lists.get(question.choice_list, {})

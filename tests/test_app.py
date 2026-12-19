@@ -715,10 +715,10 @@ def test_top_bar_and_step_headings(tmp_path):
 
     assert not at.exception
     bar = next(m.value for m in at.markdown if 'sc-topbar-inner' in m.value and not m.value.startswith("<style>"))
-    assert "sc-logo" in bar and 'class="sc-brand">SkipCheck<' in bar
+    assert "sc-logo" not in bar and 'class="sc-brand">SkipCheck<' in bar
     for label in ("Load form", "Check meaning", "Run households", "Yes/No labels"):
         assert label in bar
-    assert "sc-pill-current" in bar
+    assert "sc-step-current" in bar
     assert not any('class="sc-hero"' in m.value for m in at.markdown)
     assert [h.value for h in at.header] == ["Load your survey form"]
     text = "\n".join(page_text(at))
@@ -891,7 +891,7 @@ def test_step_bar_locks_steps_not_ready_with_short_reasons(tmp_path):
     fresh.run()
     assert not fresh.exception
     bar = next(m.value for m in fresh.markdown if 'sc-topbar-inner' in m.value and not m.value.startswith("<style>"))
-    assert "sc-pill-current" in bar
+    assert "sc-step-current" in bar
     assert bar.count("Load a form first") == 4  # steps 2, 3, 4 and 5
     assert next(b for b in fresh.button if b.label == "Next").disabled
     assert next(b for b in fresh.button if b.label == "Back").disabled
@@ -900,7 +900,7 @@ def test_step_bar_locks_steps_not_ready_with_short_reasons(tmp_path):
     at.run()
     bar = next(m.value for m in at.markdown if 'sc-topbar-inner' in m.value and not m.value.startswith("<style>"))
     assert "Confirm the readings first" in bar
-    assert "sc-pill-done" not in bar  # still on step 1
+    assert "sc-step-done" not in bar  # still on step 1
     assert not next(b for b in at.button if b.label == "Next").disabled
 
 

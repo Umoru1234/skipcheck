@@ -31,23 +31,27 @@ from skipcheck.page_style import (
 DE, PT = "Deutsch (de)", "Português (pt)"
 
 
-def test_top_bar_has_logo_name_and_step_pills():
+def test_top_bar_has_wordmark_and_step_links():
     readiness = [
         None, None, "Check the meaning first", "Load a form first", "Load a form first"
     ]
     bar = top_bar_html(2, readiness)
     assert 'class="sc-topbar-inner"' in bar
-    assert "sc-logo" in bar and "<svg" in bar
     assert 'class="sc-brand">SkipCheck<' in bar
+    # the old blue check logo is gone: no icon beside the wordmark
+    assert "sc-logo" not in bar and "<svg" not in bar.split('class="sc-brand"')[0]
+    assert 'class="sc-steps"' in bar
     for label in (
         "Load form", "Check meaning", "Run households", "Yes/No labels", "Fix wording"
     ):
         assert label in bar
-    assert "sc-pill-done" in bar  # step 1 finished
-    assert "sc-pill-current" in bar  # step 2 is where we are
-    assert bar.count("sc-pill-locked") == 3
+    assert "sc-step-done" in bar  # step 1 finished, with a small check
+    assert "✓" in bar
+    assert "sc-step-current" in bar  # step 2 is where we are
+    assert bar.count("sc-step-locked") == 3  # steps 3, 4, 5 carry the lock icon
     assert "Check the meaning first" in bar
     assert "Load a form first" in bar
+    assert "sc-pill" not in bar  # no pill shapes any more
     assert "English" not in bar and "French" not in bar
 
 
@@ -268,7 +272,7 @@ def test_look_hides_streamlit_chrome_uses_inter_and_white_top_bar():
     assert "fonts.googleapis.com/css2?family=Inter" in css
     assert "max-width: 1100px" in css
     assert "border: 2px dashed" in css  # drop box
-    assert ".st-key-topbar" in css and ".sc-pill-current" in css
+    assert ".st-key-topbar" in css and ".sc-step-current" in css
     assert ".sc-banner-red" in css and ".sc-banner-yellow" in css
     assert ".sc-row-flipped" in css and ".sc-row-swapped" in css
     assert "transition:" in css and ".sc-number-card:hover" in css
@@ -304,7 +308,8 @@ def test_motion_colour_and_highlighting_rules():
     assert "border-left: 3px solid" in css  # accent edge on the current section
     assert "sc-table tbody tr:hover td" in css  # rows light up on hover
     assert "border-left: 3px solid" in css.split(".sc-table-wrap")[1].split("}")[0]
-    assert ".sc-pill-current" in css and "box-shadow" in css.split(".sc-pill-current")[1].split("}")[0]
+    underline = css.split(".sc-step-current::after {")[1].split("}")[0]
+    assert "height: 2px" in underline and "background:" in underline and "width:" in underline
     assert "prefers-reduced-motion: reduce" in css
     dark = page_css("dark")
     assert "animation: sc-bg" in dark and "prefers-reduced-motion: reduce" in dark
@@ -324,29 +329,41 @@ def test_known_theme_uses_only_that_theme_and_unknown_follows_the_screen():
     assert "#f5f6fa" in unknown and "#0b0f17" in unknown
 
 
-def test_pills_have_icons_tooltips_and_connecting_lines():
+def test_step_links_have_marks_tooltips_and_current_underline():
     bar = top_bar_html(
         2, [None, None, "Check the meaning first", "Load a form first", "Load a form first"]
     )
-    assert bar.count('class="sc-pill-link"') == 4  # a short line between the pills
-    assert "✓" in bar  # done step shows a tick
+    assert "✓" in bar  # done step shows a small check
     assert "<svg" in bar  # locked steps show a lock icon
     assert 'title="Check the meaning first"' in bar
     assert 'title="Load a form first"' in bar
     css = page_css("light")
-    current = css.split(".sc-pill-current {")[1].split("}")[0]
-    assert "linear-gradient(135deg" in current and "box-shadow" in current  # glow
-    assert ".sc-pill-link" in css and ".sc-pill-done" in css and ".sc-pill-locked" in css
+    current = css.split(".sc-step-current {")[1].split("}")[0]
+    assert "color:" in current and "font-weight: 700" in current
+    underline = css.split(".sc-step-current::after {")[1].split("}")[0]
+    assert "height: 2px" in underline and "background:" in underline  # short underline
+    assert ".sc-step-done" in css and ".sc-step-locked" in css and ".sc-step-next" in css
+    assert "border-radius: 999px" not in css.split(".sc-step {")[1].split("}")[0]  # no pills
 
 
-def test_top_bar_is_full_width_fixed_with_shadow():
+def test_top_bar_is_full_width_fixed_64px_with_thin_border():
     css = page_css("light")
     block = css.split(".st-key-topbar {")[1].split("}")[0]
     assert "position: fixed" in block and "left: 0" in block and "right: 0" in block
-    assert "box-shadow" in block
+    assert "height: 64px" in block
+    assert "border-bottom: 1px solid" in block
+    assert "box-shadow" not in block
     inner = css.split('.st-key-topbar [data-testid="stHorizontalBlock"] {')[1].split("}")[0]
     assert "max-width: 1100px" in inner  # lines up with the page content below
     assert "padding-left: 5rem" in inner and "padding-right: 5rem" in inner
+    row = css.split(".sc-topbar-inner {")[1].split("}")[0]
+    assert "display: flex" in row and "height: 64px" in row  # one single row
+    steps = css.split(".sc-steps {")[1].split("}")[0]
+    assert "justify-content: center" in steps  # steps sit in the middle
+    for theme in ("light", "dark"):
+        topbar = page_css(theme).split(".st-key-topbar {")[1].split("}")[0]
+        assert PALETTES[theme]["topbar_bg"] in topbar
+        assert PALETTES[theme]["border"] in topbar
 
 
 def test_upload_box_centres_its_stack_and_sample_button_style():
@@ -423,10 +440,10 @@ def test_primary_button_and_pill_icons_have_readable_contrast():
         css = page_css(theme)
         primary = css.split('div.stButton > button[kind="primary"] {')[1].split("}")[0]
         assert "color:" in primary and "!important" in primary
-        done_icon = css.split(".sc-pill-done .sc-pill-icon {")[1].split("}")[0]
-        assert "background: transparent" in done_icon
-        next_icon = css.split(".sc-pill-next .sc-pill-icon {")[1].split("}")[0]
-        assert "background: transparent" in next_icon
+        done_mark = css.split(".sc-step-done .sc-step-mark {")[1].split("}")[0]
+        assert "color:" in done_mark
+        locked = css.split(".sc-step-locked {")[1].split("}")[0]
+        assert "color:" in locked
         quote = css.split(".sc-quote {")[1].split("}")[0]
         assert "color:" in quote
         table_th = css.split(".sc-table th {")[1].split("}")[0]

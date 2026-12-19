@@ -218,63 +218,70 @@ h1, h2, h3, h4 {{ letter-spacing: -0.02em; color: {p['text']}; }}
 }}
 .st-key-topbar {{
   position: fixed; top: 0; left: 0; right: 0; width: 100%; z-index: 999;
+  height: 64px; box-sizing: border-box;
   background: {p['topbar_bg']}; border-bottom: 1px solid {p['border']};
-  padding: 0.7rem 1.5rem; margin: 0;
-  box-shadow: 0 4px 20px {p['shadow']};
+  padding: 0 1.5rem; margin: 0;
 }}
 .st-key-topbar [data-testid="stHorizontalBlock"] {{
-  max-width: 1100px; margin: 0 auto; align-items: center; gap: 0.8rem;
-  width: 100%; padding-left: 5rem; padding-right: 5rem; box-sizing: border-box;
+  max-width: 1100px; margin: 0 auto; align-items: center; gap: 1rem;
+  width: 100%; height: 64px; padding-left: 5rem; padding-right: 5rem;
+  box-sizing: border-box; flex-wrap: nowrap;
 }}
+.st-key-topbar [data-testid="stColumn"]:last-child {{
+  display: flex; flex-direction: row; align-items: center; justify-content: flex-end;
+  height: 64px;
+}}
+.st-key-topbar .st-key-theme-toggle {{ margin-left: auto; }}
 .st-key-topbar .stButton button {{
-  border-radius: 999px; padding: 0.3rem 0.7rem; background: {p['panel_bg']};
-  border-color: {p['border']}; color: {p['text']}; font-size: 1.05rem; line-height: 1.2;
+  width: 38px; height: 38px; min-height: 0; border-radius: 10px; padding: 0;
+  background: transparent; border: 1px solid {p['border']}; color: {p['text']};
+  font-size: 1rem; line-height: 1; display: inline-flex; align-items: center;
+  justify-content: center;
+}}
+.st-key-topbar .stButton button:hover {{
+  transform: none; box-shadow: none; background: {p['locked_bg']};
+  border-color: {p['border']};
 }}
 .sc-topbar-inner {{
-  display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
-  width: 100%;
+  display: flex; align-items: center; gap: 2rem; height: 64px;
+  width: 100%; flex-wrap: nowrap;
 }}
-.sc-brand-wrap {{ display: flex; align-items: center; gap: 0.6rem; }}
-.sc-logo {{
-  width: 2rem; height: 2rem; border-radius: 0.55rem; background: {p['accent']};
-  color: {p['accent_text']}; display: inline-flex; align-items: center;
-  justify-content: center; flex: none;
+.sc-brand {{
+  font-weight: 800; font-size: 1.2rem; color: {p['text']};
+  letter-spacing: -0.02em; white-space: nowrap; flex: none;
 }}
-.sc-brand {{ font-weight: 800; font-size: 1.25rem; color: {p['text']}; letter-spacing: -0.02em; }}
-.sc-pills {{ display: flex; align-items: center; gap: 0.4rem; flex-wrap: nowrap; }}
-.sc-pill {{
-  display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem;
-  min-width: 7.5rem; padding: 0.5rem 0.8rem; box-sizing: border-box;
-  border-radius: 999px; font-weight: 600; font-size: 0.86rem; line-height: 1.2;
-  text-align: center; white-space: nowrap; border: 1px solid transparent;
-  background: {p['locked_bg']}; color: {p['locked_text']};
-  transition: transform 0.16s ease, box-shadow 0.16s ease;
+.sc-steps {{
+  flex: 1; min-width: 0; height: 100%;
+  display: flex; align-items: center; justify-content: center; gap: 1.6rem;
+  flex-wrap: nowrap;
 }}
-.sc-pill:hover {{ transform: translateY(-1px); }}
-.sc-pill-icon {{
-  display: inline-flex; width: 1.3rem; height: 1.3rem; align-items: center;
-  justify-content: center; border-radius: 999px; flex: none;
-  font-size: 0.78rem; font-weight: 800;
+.sc-step {{
+  position: relative; display: inline-flex; align-items: center; gap: 0.35rem;
+  height: 100%; padding: 0 0.1rem; box-sizing: border-box;
+  font-size: 0.92rem; font-weight: 500; line-height: 1.2; white-space: nowrap;
+  color: {p['muted']}; background: transparent;
 }}
-.sc-pill-current {{
-  background: linear-gradient(135deg, {p['pill_from']} 0%, {p['pill_to']} 100%);
-  color: {p['accent_text']}; font-weight: 700; border-color: transparent;
-  box-shadow: 0 0 0 4px {p['accent_soft']}, 0 8px 20px {p['shadow_strong']};
+.sc-step-mark {{
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: none; font-size: 0.8rem; font-weight: 800;
 }}
-.sc-pill-current .sc-pill-icon {{ background: rgba(255, 255, 255, 0.22); color: {p['accent_text']}; }}
-.sc-pill-done {{
-  background: {p['done_bg']}; color: {p['done_text']}; border-color: {p['green_border']};
+.sc-step-current {{ color: {p['accent']}; font-weight: 700; }}
+.sc-step-current::after {{
+  content: ""; position: absolute; left: 50%; bottom: 12px;
+  transform: translateX(-50%); width: 1.5rem; height: 2px;
+  border-radius: 2px; background: {p['accent']};
 }}
-.sc-pill-done .sc-pill-icon {{ background: transparent; color: {p['done_text']}; }}
-.sc-pill-locked {{ background: {p['locked_bg']}; color: {p['locked_text']}; border-color: {p['locked_border']}; }}
-.sc-pill-next {{ background: {p['accent_soft']}; color: {p['accent_soft_text']}; border-color: transparent; }}
-.sc-pill-next .sc-pill-icon {{ background: transparent; color: {p['accent_soft_text']}; }}
-.sc-pill-locked .sc-pill-icon {{ color: {p['locked_text']}; }}
-.sc-pill-link {{
-  display: inline-block; width: 0.85rem; height: 2px; border-radius: 2px;
-  background: {p['locked_border']}; flex: none;
+.sc-step-done {{ color: {p['text']}; }}
+.sc-step-done .sc-step-mark {{ color: {p['done_text']}; }}
+.sc-step-next {{ color: {p['text']}; opacity: 0.82; }}
+.sc-step-locked {{ color: {p['locked_text']}; opacity: 0.7; cursor: default; }}
+.sc-step-locked .sc-step-mark {{ color: {p['locked_text']}; }}
+@media (max-width: 900px) {{
+  .st-key-topbar [data-testid="stHorizontalBlock"] {{ padding-left: 1rem; padding-right: 1rem; }}
+  .sc-topbar-inner {{ gap: 1rem; }}
+  .sc-steps {{ gap: 0.9rem; justify-content: flex-end; }}
+  .sc-step {{ font-size: 0.82rem; }}
 }}
-.sc-pill-reason {{ display: none; }}
 .sc-step-sub {{ color: {p['muted']}; font-size: 1.05rem; margin: -0.1rem 0 1.2rem 0; }}
 [class*="st-key-step-content"] {{
   animation: sc-fade-in 0.3s ease both;
@@ -547,7 +554,7 @@ div[data-testid="stExpander"] details {{
 }}
 @media (prefers-reduced-motion: reduce) {{
   .stApp, [class*="st-key-step-content"], .sc-number-card, .sc-file-card,
-  div.stButton > button, .st-key-upload-card, .sc-table tbody tr, .sc-pill-current {{
+  div.stButton > button, .st-key-upload-card, .sc-table tbody tr, .sc-step-current {{
     animation: none !important; transition: none !important;
   }}
 }}
@@ -589,51 +596,41 @@ _LOCK_ICON = (
     '<path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>'
 )
 
-_LOGO_ICON = (
-    '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
-    'stroke-width="3" stroke-linecap="round" stroke-linejoin="round">'
-    '<path d="m5 12 5 5 9-10"/></svg>'
-)
-
-
 def top_bar_html(current: int, readiness) -> str:
-    """The inside of the white top bar: blue logo and "SkipCheck" on the
-    left, step pills next to it (blue = current, green = done, grey = not
-    yet with its short reason).  The page places the light/dark switch on
-    the right in the same bar.
+    """The inside of the top bar: the plain "SkipCheck" wordmark on the
+    left and the five steps as simple nav links next to it (blue with a
+    short underline = current, small check = done, grey with a lock = not
+    ready yet, with its short reason as a tooltip).  The page places the
+    light/dark switch on the right in the same row.
 
     "readiness" has one item per step: None when the step is ready, or a
     short plain reason (e.g. "Load a form first") when it is locked.
     """
-    pills = []
+    steps = []
     for number, name in enumerate(STEP_NAMES, 1):
         reason = readiness[number - 1] if number - 1 < len(readiness) else None
         if number == current:
-            css = "sc-pill sc-pill-current"
-            icon = str(number)
+            css = "sc-step sc-step-current"
+            mark = ""
         elif reason is not None:
-            css = "sc-pill sc-pill-locked"
-            icon = _LOCK_ICON
+            css = "sc-step sc-step-locked"
+            mark = f'<span class="sc-step-mark">{_LOCK_ICON}</span>'
         elif number < current:
-            css = "sc-pill sc-pill-done"
-            icon = "✓"
+            css = "sc-step sc-step-done"
+            mark = '<span class="sc-step-mark">✓</span>'
         else:
-            css = "sc-pill sc-pill-next"
-            icon = str(number)
+            css = "sc-step sc-step-next"
+            mark = ""
         title = f' title="{html.escape(reason)}"' if reason else ""
-        if number > 1:
-            pills.append('<span class="sc-pill-link"></span>')
-        pills.append(
+        steps.append(
             f'<span class="{css}"{title}>'
-            f'<span class="sc-pill-icon">{icon}</span>'
-            f'<span class="sc-pill-label">{html.escape(name)}</span></span>'
+            f'{mark}'
+            f'<span class="sc-step-label">{html.escape(name)}</span></span>'
         )
     return (
         '<div class="sc-topbar-inner">'
-        '<div class="sc-brand-wrap">'
-        f'<span class="sc-logo">{_LOGO_ICON}</span>'
-        '<span class="sc-brand">SkipCheck</span></div>'
-        f'<div class="sc-pills">{"".join(pills)}</div>'
+        '<span class="sc-brand">SkipCheck</span>'
+        f'<nav class="sc-steps" aria-label="Steps">{"".join(steps)}</nav>'
         "</div>"
     )
 
